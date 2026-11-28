@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Terravision.Application;
+using Terravision.Application.RoadAhead;
 using Terravision.Application.State;
 using Terravision.Domain;
 
@@ -16,8 +17,6 @@ public sealed class ScenarioOptions
     public double MatchRadiusM { get; set; } = 150;
 }
 
-/// <summary>What the dispatcher knows about the load; overrides the corridor defaults in predictions.</summary>
-public sealed record VehicleProfile(string? Cargo, double? LoadFraction, double? CargoValueUsd, double? TruckValueUsd);
 
 /// <summary>Road conditions reported for a corridor (weather feed, road reports, a dispatcher).</summary>
 public sealed record CorridorConditions(string? Surface, double? VisibilityM, bool? Night);
@@ -128,9 +127,9 @@ public sealed class VehicleScenarioService(
     IVehicleStateStore store,
     RiskService risk,
     IDispatchNotificationHandler notifications,
+    VehicleProfileBook profiles,
     ILogger<VehicleScenarioService> log)
 {
-    private readonly ConcurrentDictionary<string, VehicleProfile> _profiles = new();
     private readonly ConcurrentDictionary<string, CorridorConditions> _conditions = new();
     private readonly Dictionary<string, DateTimeOffset> _lastNotified = new();
     private readonly object _notifyGate = new();
@@ -151,8 +150,8 @@ public sealed class VehicleScenarioService(
         lock (_notifyGate) _lastNotified.Remove(vehicleId);
     }
 
-    public void SetProfile(string vehicleId, VehicleProfile p) => _profiles[vehicleId] = p;
-    public VehicleProfile? Profile(string vehicleId) => _profiles.TryGetValue(vehicleId, out var p) ? p : null;
+    public void SetProfile(string vehicleId, VehicleProfile p) => profiles.Set(vehicleId, p);
+    public VehicleProfile? Profile(string vehicleId) => profiles.Get(vehicleId);
     public void SetConditions(string corridorId, CorridorConditions c) => _conditions[corridorId] = c;
     public IReadOnlyDictionary<string, CorridorConditions> Conditions => _conditions;
 
@@ -271,13 +270,12 @@ public sealed class VehicleScenarioService(
     private static void RewriteRender(JsonObject obj)
     {
         if (obj["render"] is not JsonObject r) return;
-        foreach (var key in new[] { "clipUrl", "posterUrl" })
-            if (r[key]?.GetValue<string>() is { } url) r[key] = "/api/v1/scenarios" + url;
+        RewriteRenderStatus(r);
     }
 
     public static void RewriteRenderStatus(JsonObject obj)
     {
-        foreach (var key in new[] { "clipUrl", "posterUrl" })
+        foreach (var key in new[] { "clipUrl", "posterUrl", "previewUrl", "previewPosterUrl" })
             if (obj[key]?.GetValue<string>() is { } url) obj[key] = "/api/v1/scenarios" + url;
     }
 
@@ -340,6 +338,15 @@ public static class ScenarioEndpoints
             if (!enabled) return Disabled();
             if (file is not ("clip.mp4" or "poster.png")) return Results.NotFound();
             var f = await c.GetFileAsync($"/files/{Uri.EscapeDataString(key)}/{file}", ct);
+            return f is null ? Results.NotFound() : Results.File(f.Value.Bytes, f.Value.ContentType, enableRangeProcessing: true);
+        });
+
+        // Quick low-resolution preview rendered ahead of the full clip.
+        s.MapGet("/files/{key}/preview/{file}", async (string key, string file, ScenarioClient c, CancellationToken ct) =>
+        {
+            if (!enabled) return Disabled();
+            if (file is not ("clip.mp4" or "poster.png")) return Results.NotFound();
+            var f = await c.GetFileAsync($"/files/{Uri.EscapeDataString(key)}/preview/{file}", ct);
             return f is null ? Results.NotFound() : Results.File(f.Value.Bytes, f.Value.ContentType, enableRangeProcessing: true);
         });
 

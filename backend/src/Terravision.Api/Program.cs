@@ -5,7 +5,11 @@ using Terravision.Api;
 using Terravision.Application;
 using Terravision.Application.Detection;
 using Terravision.Application.Features;
+using Terravision.Application.Calibration;
+using Terravision.Application.Evidence;
 using Terravision.Application.Models;
+using Terravision.Application.RoadAhead;
+using Terravision.Application.Telematics;
 using Terravision.Application.State;
 using Terravision.Domain;
 #if VISION_GRPC
@@ -86,7 +90,45 @@ builder.Services.AddSingleton(sp => new ScenarioClient(new HttpClient
     Timeout = TimeSpan.FromSeconds(30),
 }));
 builder.Services.AddSingleton<CorridorMatcher>();
+builder.Services.AddSingleton<VehicleProfileBook>();
 builder.Services.AddSingleton<VehicleScenarioService>();
+
+// Road ahead on mountain routes, evidence ledger, calibration (pilot loop).
+var dataDir = config["Terravision:Data:Directory"] is { Length: > 0 } dd ? dd : Path.Combine(builder.Environment.ContentRootPath, "data");
+builder.Services.AddSingleton<IRoadAheadEngine, HttpRoadAheadEngine>();
+builder.Services.AddSingleton<RouteMatcher>();
+builder.Services.AddSingleton<TripBook>();
+builder.Services.AddSingleton<RouteConditionsBook>();
+builder.Services.AddSingleton(config.GetSection("Terravision:RoadAhead").Get<RoadAheadOptions>() ?? new RoadAheadOptions());
+builder.Services.AddSingleton<IEvidenceLedger>(sp =>
+{
+    var ledger = new EvidenceLedger(sp.GetRequiredService<TimeProvider>(), Path.Combine(dataDir, "evidence.jsonl"));
+    if (ledger.LoadWarning is { } w) Console.Error.WriteLine("WARNING: " + w);
+    return ledger;
+});
+builder.Services.AddSingleton(_ => new Calibrator(Path.Combine(dataDir, "calibration.jsonl")));
+builder.Services.AddSingleton<PredictionTracker>();
+builder.Services.AddSingleton<RoadAheadService>();
+if (scenariosEnabled) builder.Services.AddHostedService<RoadAheadWorker>();
+
+// Telematics: vendor-neutral sources polled into the same pipeline as POST /telemetry.
+var telematics = config.GetSection("Terravision:Telematics").Get<TelematicsOptions>() ?? new TelematicsOptions();
+builder.Services.AddSingleton(new VehicleIdMap(telematics.VehicleMap));
+builder.Services.AddSingleton<TelematicsStatusBoard>();
+var anySource = false;
+if (telematics.Samsara is { ApiToken.Length: > 0 } samsara)
+{
+    anySource = true;
+    builder.Services.AddSingleton<ITelematicsSource>(sp => new SamsaraSource(new HttpClient { Timeout = TimeSpan.FromSeconds(20) },
+        samsara, sp.GetRequiredService<VehicleIdMap>(), sp.GetRequiredService<TimeProvider>()));
+}
+if (telematics.Motive is { ApiKey.Length: > 0 } motive)
+{
+    anySource = true;
+    builder.Services.AddSingleton<ITelematicsSource>(sp => new MotiveSource(new HttpClient { Timeout = TimeSpan.FromSeconds(20) },
+        motive, sp.GetRequiredService<VehicleIdMap>()));
+}
+if (anySource) builder.Services.AddHostedService<TelematicsPollingService>();
 
 var app = builder.Build();
 if (uiOrigins.Length > 0) app.UseCors();
@@ -253,6 +295,7 @@ api.MapPost("/notifications/read-all", async (INotificationBook book, Cancellati
 });
 
 api.MapScenarioEndpoints(scenariosEnabled);
+api.MapRoadAheadEndpoints(scenariosEnabled);
 
 app.MapFallbackToFile("index.html");
 app.Run();

@@ -15,6 +15,8 @@ public enum EventSource
 {
     Telematics,
     Vision,
+    /// <summary>Detected by the telematics vendor's own hardware (e.g. Samsara or Motive camera AI).</summary>
+    Vendor,
 }
 
 /// <summary>

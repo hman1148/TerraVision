@@ -32,7 +32,8 @@ public sealed record DispatchNotificationPayload(
     [property: JsonPropertyName("latitude")] double? Latitude = null,
     [property: JsonPropertyName("longitude")] double? Longitude = null,
     [property: JsonPropertyName("link")] string? Link = null,
-    [property: JsonPropertyName("expires_at")] DateTimeOffset? ExpiresAt = null);
+    [property: JsonPropertyName("expires_at")] DateTimeOffset? ExpiresAt = null,
+    [property: JsonPropertyName("case_id")] string? CaseId = null);
 
 /// <summary>A notification as the UI sees it.</summary>
 public sealed record DispatchNotification(
@@ -48,7 +49,8 @@ public sealed record DispatchNotification(
     DateTimeOffset ProducedAt,
     DateTimeOffset ReceivedAt,
     string Producer,
-    bool Read);
+    bool Read,
+    string? CaseId = null);
 
 public enum NotificationIngestStatus
 {
@@ -179,7 +181,8 @@ public sealed class NotificationIngestor(INotificationBook book, TimeProvider cl
         if (p.ExpiresAt is { } exp && exp <= now) return new(NotificationIngestStatus.Expired, null);
 
         var n = new DispatchNotification(env.EventId, p.Title.Trim(), p.Body?.Trim(), p.Severity, p.Category, p.VehicleId,
-            p.Latitude, p.Longitude, p.Link, env.ProducedAt, now, env.Producer ?? "unknown", Read: false);
+            p.Latitude, p.Longitude, p.Link, env.ProducedAt, now, env.Producer ?? "unknown", Read: false,
+            CaseId: p.CaseId is { Length: > 0 and <= 120 } c ? c : null);
         return book.TryAdd(n)
             ? new(NotificationIngestStatus.Accepted, n)
             : new(NotificationIngestStatus.Duplicate, null);

@@ -76,6 +76,31 @@ public sealed class RiskService(
         }
     }
 
+    /// <summary>
+    /// Safety events reported by a telematics vendor (already detected on their hardware). Duplicates
+    /// (same type and timestamp) are ignored, so re-delivered feed pages are harmless.
+    /// </summary>
+    public IReadOnlyList<SafetyEvent> IngestVendorEvents(IEnumerable<SafetyEvent> events)
+    {
+        var added = new List<SafetyEvent>();
+        foreach (var group in events.GroupBy(e => e.VehicleId))
+        {
+            var state = store.GetOrAdd(group.Key);
+            lock (state.Gate)
+            {
+                foreach (var e in group)
+                {
+                    if (state.Events.Any(x => x.Type == e.Type && x.Timestamp == e.Timestamp && x.Source == e.Source)) continue;
+                    state.Events.Add(e);
+                    added.Add(e);
+                }
+                state.Events.Sort((a, b) => a.Timestamp.CompareTo(b.Timestamp));
+                state.Prune(Cutoff(state));
+            }
+        }
+        return added;
+    }
+
     public async Task<RiskAssessment?> AssessAsync(string vehicleId, CancellationToken ct = default)
     {
         var state = store.Find(vehicleId);

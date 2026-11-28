@@ -56,6 +56,8 @@ public static class FleetHubEvents
     public const string FrameAnalyzed = "frameAnalyzed";
     public const string NotificationReceived = "notificationReceived";
     public const string NotificationsRead = "notificationsRead";
+    public const string RoadAheadUpdated = "roadAheadUpdated";
+    public const string CaseUpdated = "caseUpdated";
 }
 
 /// <summary>Shared by the Kafka consumer and the REST endpoint: validate, store, push.</summary>
