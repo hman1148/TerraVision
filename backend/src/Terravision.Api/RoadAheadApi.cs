@@ -68,7 +68,7 @@ public sealed class TelematicsPollingService(
                 {
                     var mapped = batch.SafetyEvents.Where(e => e.MappedType is not null)
                         .Select(e => new SafetyEvent(e.VehicleId, e.MappedType!.Value, EventSource.Vendor, e.At,
-                            Severity: Math.Clamp((e.MaxAccelerationG ?? 0.4) / 0.6, 0.3, 1), Magnitude: e.MaxAccelerationG ?? 0,
+                            Severity: Math.Clamp((e.MaxAccelerationG ?? 0.4) / 0.6, 0.3, 1), Magnitude: (e.MaxAccelerationG ?? 0) * 9.80665,  // m/s², like detector events
                             e.Latitude, e.Longitude)).ToList();
                     var added = risk.IngestVendorEvents(mapped);
                     if (added.Count > 0) await hub.Clients.All.SendAsync(FleetHubEvents.EventsDetected, added, ct);
@@ -155,6 +155,10 @@ public static class RoadAheadEndpoints
             ["routeId"] = res["routeId"]?.DeepClone(),
             ["routeName"] = res["routeName"]?.DeepClone(),
             ["fromPosition"] = res["fromPosition"]?.DeepClone(),
+            ["stationM"] = res["match"]?["stationM"]?.DeepClone() ?? res["fromStationM"]?.DeepClone(),
+            ["milepost"] = res["match"]?["milepost"]?.DeepClone() ?? res["fromMilepost"]?.DeepClone(),
+            ["speedMps"] = res["input"]?["driver"]?["speedMps"]?.DeepClone(),
+            ["cargo"] = res["input"]?["truck"]?["cargo"]?.DeepClone(),
             ["hazardCount"] = (res["hazards"] as JsonArray)?.Count ?? 0,
             ["top"] = top is null ? null : new JsonObject
             {

@@ -166,6 +166,8 @@ export interface DispatchNotification {
   receivedAt: string;
   producer: string;
   read: boolean;
+  /** Set when the notification opened an evidence case (road-ahead warnings). */
+  caseId?: string | null;
 }
 
 // ------------------------------------------------------------------ 3D scenario engine
@@ -202,10 +204,15 @@ export interface CostLine {
 
 export interface RenderStatus {
   key: string;
-  status: 'queued' | 'rendering' | 'done' | 'failed';
+  status: 'queued' | 'rendering_preview' | 'preview_ready' | 'rendering' | 'done' | 'failed';
   progress: number;
   clipUrl?: string;
   posterUrl?: string;
+  /** Quick low-resolution clip, available seconds after queuing while the full clip renders. */
+  previewUrl?: string;
+  previewPosterUrl?: string;
+  previewRenderSeconds?: number;
+  renderSeconds?: number;
   error?: string;
 }
 
@@ -259,4 +266,371 @@ export interface ScenarioOverrides {
   driver?: { speedMps?: number; headwayS?: number; usesEngineBrake?: boolean };
   conditions?: { surface?: SurfaceKind; visibilityM?: number; night?: boolean };
   truck?: { cargo?: CargoKind; cargoValueUsd?: number; loadFraction?: number };
+}
+
+
+// ---------------------------------------------------------------- road ahead (mountain routes)
+
+export type Surface = 'dry' | 'wet' | 'snow' | 'ice';
+export type MechanismKind = 'runaway' | 'rollover' | 'run_off_road' | 'jackknife' | 'rear_end' | 'none';
+
+export interface RouteSummary {
+  id: string;
+  name: string;
+  region: string;
+  highway: string;
+  direction: string;
+  vertical: string;
+  milepostLabel: string;
+  milepostSuffix: string;
+  summary: string;
+  lengthMi: number;
+  segments: number;
+  hazmatAlternativeId: string | null;
+  sources: string[];
+  start: { lat: number; lon: number };
+  end: { lat: number; lon: number };
+}
+
+export interface RouteSegmentDef {
+  index: number;
+  name: string;
+  highway: string;
+  mpStart: number;
+  mpEnd: number;
+  startStationM: number;
+  lengthM: number;
+  gradePct: number;
+  maxGradePct: number;
+  curveRadiusM: number | null;
+  tunnel: boolean;
+  hazmatProhibited: boolean;
+  chainStation: boolean;
+  brakeCheckArea: boolean;
+  escapeRampsMp: number[];
+  truckSpeedLimitMph: number | null;
+  notes: string;
+}
+
+export interface RouteProfilePoint {
+  stationM: number;
+  lat: number;
+  lon: number;
+  mp: number;
+  elevationFt: number;
+  gradePct: number;
+}
+
+export interface RouteDetail extends RouteSummary {
+  segmentList: RouteSegmentDef[];
+  profile: RouteProfilePoint[];
+}
+
+export interface RouteConditions {
+  surface: Surface;
+  snowLineFt: number | null;
+  aboveSnowLine: Surface;
+  visibilityM?: number | null;
+  night: boolean;
+  source?: string;
+  updatedAt?: string | null;
+}
+
+export interface MechanismScoreJson {
+  type: MechanismKind;
+  likelihood: number;
+  stationM: number;
+  demandRatio: number;
+  speedMps: number;
+  reason: string;
+  calibrated?: number;
+}
+
+export interface SegmentRisk {
+  index: number;
+  name: string;
+  highway: string;
+  startStationM: number;
+  endStationM: number;
+  mpStart: number;
+  mpEnd: number;
+  gradePct: number;
+  maxGradePct: number;
+  minRadiusM: number | null;
+  elevationStartFt: number;
+  elevationEndFt: number;
+  surface: Surface;
+  brakeTempInC: number;
+  brakeTempPeakC: number;
+  plannedSpeedMph: number;
+  top: MechanismScoreJson;
+  mechanisms: MechanismScoreJson[];
+  crashLikelihood: number;
+  tunnel: boolean;
+  escapeRampsMp: number[];
+  chainStation: boolean;
+  truckSpeedLimitMph: number | null;
+  notes: string;
+}
+
+export interface CostLineJson {
+  key: string;
+  label: string;
+  low: number;
+  expected: number;
+  high: number;
+  basis: string;
+  source: string;
+}
+
+export interface Hazard {
+  segment: SegmentRisk;
+  mechanism: MechanismKind;
+  likelihood: number;
+  calibrated?: { likelihood: number; status: CalibrationStatus };
+  endMilepost: number;
+  distanceAheadM: number;
+  distanceAheadMi: number;
+  etaS: number;
+  peakMilepost: number;
+  position: { lat: number; lon: number };
+  headline: string;
+  advice: { maxSpeedMph: number | null; engineBrake: boolean; likelihoodAfter: number; actions: string[] };
+  smoothBraking: boolean;
+  severity: { pFatal: number; pInjury: number; pPropertyOnly: number };
+  cost: {
+    carrierDirect: CostLineJson[];
+    carrierDirectTotal: number;
+    societal: { label: string; expected: number; source: string };
+    expectedCarrierExposure: number;
+    expectedSocietalExposure: number;
+  };
+  expectedCarrierExposureUsd?: number;
+  scene: { sceneId: string; startStationM: number; initialBrakeTempC: number; surface: Surface };
+  predictRequest: Record<string, unknown>;
+  render?: RenderStatus;
+}
+
+export interface Compliance {
+  code: 'hazmat_tunnel' | 'chain_law' | 'truck_speed' | string;
+  message: string;
+  milepost: number;
+}
+
+export type CalibrationStatus = 'uncalibrated' | 'provisional' | 'calibrated';
+
+export interface RoadAheadResult {
+  routeId: string;
+  routeName: string;
+  milepostLabel: string;
+  milepostSuffix: string;
+  fromPosition: string;
+  fromStationM: number;
+  fromMilepost: number;
+  toStationM: number;
+  toMilepost: number;
+  position: { lat: number; lon: number };
+  input: ScenarioInputEcho;
+  conditions: RouteConditions;
+  segments: SegmentRisk[];
+  hazards: Hazard[];
+  compliance: Compliance[];
+  crashLikelihood: number;
+  crashLikelihoodRaw?: number;
+  brakeTempNowC?: number;
+  expectedCarrierExposureUsd: number;
+  calibration?: { status: CalibrationStatus | 'n/a'; observations: number; note: string };
+  notes: string[];
+  vehicleId?: string;
+  match?: { routeId: string; routeName: string; stationM: number; milepost: number; offsetM: number };
+  trip?: TripPlan | null;
+  notifiedCaseId?: string;
+}
+
+export interface RoadAheadBrief {
+  vehicleId: string;
+  routeId: string;
+  routeName: string;
+  fromPosition: string;
+  stationM: number;
+  milepost: number;
+  speedMps: number;
+  cargo: CargoKind;
+  hazardCount: number;
+  top: { mechanism: MechanismKind; likelihood: number; segment: string; distanceAheadMi: number; etaS: number; headline: string } | null;
+  expectedCarrierExposureUsd: number;
+  calibration: string | null;
+}
+
+export interface TripPlan {
+  tripId: string;
+  vehicleId: string;
+  routeId: string;
+  cargo: CargoKind;
+  loadFraction: number;
+  cargoValueUsd: number | null;
+  truckValueUsd: number | null;
+  plannedSpeedMph: number;
+  engineBrake: boolean;
+  driver: string | null;
+  departAt: string | null;
+  createdBy: string;
+  createdAt: string;
+  caseId: string;
+  fromMilepost: number | null;
+}
+
+export interface PreTripRequest {
+  vehicleId: string;
+  routeId: string;
+  cargo: CargoKind;
+  loadFraction: number;
+  cargoValueUsd: number | null;
+  truckValueUsd: number | null;
+  plannedSpeedMph: number;
+  engineBrake: boolean;
+  driver: string | null;
+  departAt: string | null;
+  fromMilepost: number | null;
+  conditions: RouteConditions | null;
+  user: string;
+}
+
+export interface PreTripResult {
+  trip: TripPlan;
+  assessment: RoadAheadResult;
+  alternative: RoadAheadResult | null;
+}
+
+// ---------------------------------------------------------------- cases & evidence
+
+export type EvidenceKind =
+  | 'pre_trip_assessment'
+  | 'prediction_issued'
+  | 'notification_delivered'
+  | 'dispatcher_acknowledged'
+  | 'dispatcher_action'
+  | 'residual_risk_assessed'
+  | 'outcome_recorded';
+
+export interface EvidenceRecord {
+  seq: number;
+  id: string;
+  at: string;
+  kind: EvidenceKind;
+  caseId: string | null;
+  vehicleId: string | null;
+  actor: string;
+  summary: string;
+  data: Record<string, any>;
+  prevHash: string;
+  hash: string;
+}
+
+export interface CaseSummary {
+  caseId: string;
+  vehicleId: string | null;
+  openedAt: string;
+  lastAt: string;
+  title: string;
+  mechanism: MechanismKind | null;
+  likelihood: number | null;
+  expectedCostUsd: number | null;
+  status: 'open' | 'acknowledged' | 'actioned' | 'closed';
+  lastAction: string | null;
+  outcome: string | null;
+  entries: number;
+}
+
+export interface CaseDetail {
+  caseId: string;
+  summary: CaseSummary | null;
+  entries: EvidenceRecord[];
+}
+
+export interface VerifyResult {
+  ok: boolean;
+  count: number;
+  brokenAtSeq: number | null;
+  reason: string | null;
+  headHash: string;
+}
+
+export type CaseAction = 'slow_down' | 'engine_brake' | 'hold' | 'reroute' | 'chain_up' | 'driver_briefed' | 'no_action';
+
+export interface CaseActionRequest {
+  user: string;
+  action: CaseAction;
+  note: string | null;
+  speedMph: number | null;
+  engineBrake: boolean | null;
+  routeId: string | null;
+}
+
+export interface OutcomeRequest {
+  vehicleId: string;
+  kind: 'incident' | 'near_miss' | 'none';
+  mechanism: MechanismKind | null;
+  caseId: string | null;
+  source: string;
+  note: string | null;
+}
+
+// ---------------------------------------------------------------- calibration
+
+export interface ReliabilityBin {
+  from: number;
+  to: number;
+  count: number;
+  meanPredicted: number;
+  meanCalibrated: number;
+  observedRate: number;
+}
+
+export interface MechanismCalibration {
+  mechanism: MechanismKind;
+  status: CalibrationStatus;
+  observations: number;
+  positives: number;
+  a: number;
+  b: number;
+  c: number;
+  brierRaw: number;
+  brierCalibrated: number;
+  logLossRaw: number;
+  logLossCalibrated: number;
+  bins: ReliabilityBin[];
+  routeOffsets: Record<string, number>;
+  nodes: { raw: number; calibrated: number; count: number }[];
+}
+
+export interface CalibrationReport {
+  observations: number;
+  openPredictions: number;
+  thresholds: { provisional: { observations: number; positives: number }; calibrated: { observations: number; positives: number } };
+  bySource: Record<string, number>;
+  mechanisms: MechanismCalibration[];
+}
+
+// ---------------------------------------------------------------- integrations
+
+export interface SourceStatus {
+  name: string;
+  vendor: string;
+  enabled: boolean;
+  lastPollAt: string | null;
+  lastSuccessAt: string | null;
+  lastError: string | null;
+  pointsIngested: number;
+  safetyEventsIngested: number;
+  vehiclesSeen: number;
+  newestDataAt: string | null;
+  dataLagSeconds: number | null;
+  consecutiveFailures: number;
+}
+
+export interface IntegrationsReport {
+  sources: SourceStatus[];
+  vehicleMap: Record<string, string>;
+  generic: { endpoint: string; note: string };
 }

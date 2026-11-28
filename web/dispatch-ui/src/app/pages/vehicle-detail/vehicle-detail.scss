@@ -186,3 +186,32 @@ h2 {
 .scenario {
   margin-bottom: 1rem;
 }
+
+.road {
+  padding: 1rem 1.1rem;
+  margin-bottom: 1rem;
+  display: grid;
+  gap: 0.75rem;
+}
+.road-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 1rem;
+}
+.road-head p {
+  margin: 0.2rem 0 0;
+}
+.road-hazards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(22rem, 1fr));
+  gap: 0.75rem;
+}
+.more {
+  text-decoration: none;
+  font-weight: 600;
+  white-space: nowrap;
+}
+:host ::ng-deep .compliance {
+  margin: 0;
+}

@@ -193,7 +193,7 @@ export class NotificationsPanel {
 
   protected open(n: DispatchNotification): void {
     if (!n.read) this.store.markRead(n.id);
-    const link = n.link ?? (n.vehicleId ? `/vehicles/${n.vehicleId}` : null);
+    const link = n.link ?? (n.caseId ? `/cases/${n.caseId}` : n.vehicleId ? `/vehicles/${n.vehicleId}` : null);
     if (!link) return;
     if (link.startsWith('/')) {
       this.store.setPanelOpen(false);

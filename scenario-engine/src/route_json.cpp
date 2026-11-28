@@ -153,6 +153,8 @@ AheadRequest parseAheadRequest(const json& j, const Route& route) {
     }
     opt(j, "fromStationM", q.fromStationM);
     opt(j, "lookaheadM", q.lookaheadM);
+    opt(j, "warmupM", q.warmupM);
+    q.warmupM = std::clamp(q.warmupM, 0.0, 30'000.0);
     q.fromStationM = std::clamp(q.fromStationM, 0.0, std::max(0.0, route.length() - 50));
     q.lookaheadM = std::clamp(q.lookaheadM, 500.0, 200'000.0);
     if (j.contains("conditions")) {
@@ -223,6 +225,7 @@ json aheadToJson(const Route& route, const AheadResult& r, const AheadRequest& r
             {"hazards", hz},
             {"compliance", comp},
             {"crashLikelihood", r3(r.crashLikelihood)},
+            {"brakeTempNowC", std::round(r.brakeTempNowC)},
             {"expectedCarrierExposureUsd", std::round(r.expectedCarrierExposureUsd)},
             {"notes", r.notes}};
 }

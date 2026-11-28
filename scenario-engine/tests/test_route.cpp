@@ -142,3 +142,18 @@ TEST(RoadAhead, JsonRoundTrip) {
     EXPECT_EQ(j["hazards"][0]["mechanism"], "jackknife");
     EXPECT_TRUE(j["hazards"][0]["smoothBraking"].get<bool>());
 }
+
+TEST(RoadAhead, LiveTruckArrivesWithBrakesHeatedByTheRoadBehindIt) {
+    const auto r = loadRoute("i5-nb-grapevine");
+    AheadRequest q = loadedVan(60, false);
+    q.fromStationM = r->stationAtMilepost(9.5);  // three miles down Grapevine Hill
+    q.lookaheadM = 8000;
+    const AheadResult cold = assessRoadAhead(*r, q);
+    q.warmupM = 8000;
+    const AheadResult warm = assessRoadAhead(*r, q);
+    EXPECT_NEAR(cold.brakeTempNowC, 60, 1e-6);
+    EXPECT_GT(warm.brakeTempNowC, 300);
+    ASSERT_FALSE(warm.hazards.empty());
+    EXPECT_EQ(warm.hazards.front().segment.top.type, IncidentType::Runaway);
+    EXPECT_GT(warm.hazards.front().segment.top.likelihood, cold.hazards.empty() ? 0.0 : cold.hazards.front().segment.top.likelihood);
+}

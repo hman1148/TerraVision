@@ -1,5 +1,21 @@
 # TerraVision — Truck Accident Risk Prediction
 
+**What it is for:** road-ahead crash risk for dispatchers running heavy and hazmat loads over mountain
+corridors. Incumbent telematics (Samsara, Motive, Lytx) score *drivers* for safety managers, after the
+fact. TerraVision tells *dispatch*, before the truck gets there: "this truck, at this weight and speed,
+reaches a 7% downgrade in 4 miles on a wet road, and brake fade is the likely failure", with what to tell
+the driver, what it would cost, and a record of what dispatch did about it. It sits on top of the
+telematics a fleet already has (Samsara, Motive, or any gateway pushing positions), and its likelihoods
+are calibrated against the fleet's own outcomes on each corridor.
+
+| Wedge | How it shows up in the product |
+|---|---|
+| Road ahead, not just the driver | `/routes/{id}/ahead`: every segment ahead scored with brake heat carried between segments; pre-trip plans and live monitoring |
+| One hard vertical first | Mountain grades and hazmat/tanker: I-70 (Eisenhower Tunnel, Straight Creek, Vail Pass), the hazmat detour over Loveland Pass, I-5 Grapevine, I-80 Donner |
+| On top of telematics | Samsara (stats feed + safety events stream) and Motive adapters, vehicle id mapping for mixed fleets, generic push endpoint |
+| Dollars and evidence | Cost if it happens and expected exposure per hazard; a hash-chained evidence ledger of warning → acknowledgement → action → residual risk → outcome, exportable per case |
+| Calibration as the moat | A pilot loop resolves every predicted segment against outcomes (crash events, near misses, runaway-ramp use, claims) and fits per-mechanism, per-corridor calibration |
+
 Predicts which trucks are most likely to be involved in a collision, from **telematics** (speed,
 acceleration, heading, posted limits) fused with **computer vision** on road-facing dashcam frames
 (following distance, time-to-collision, pedestrians/cyclists in path).
@@ -9,7 +25,7 @@ acceleration, heading, posted limits) fused with **computer vision** on road-fac
 | `vision-service/` | C++17, CUDA, TensorRT, OpenCV, gRPC | YOLO object detection, ego-lane logic, per-vehicle tracking, monocular distance + TTC |
 | `backend/` | .NET 8, ASP.NET Core minimal APIs | Telematics ingestion, safety-event detection, rolling features, explainable risk model, alerts, REST API |
 | `web/dispatch-ui/` | Angular 22 (zoneless), NgRx SignalStore, PrimeNG 22, Leaflet, SignalR | Dispatcher UI: fleet board, truck detail, event map, dashcam viewer, alerts, notification inbox |
-| `scenario-engine/` | C++17, Vulkan (headless), GLSL, cpp-httplib, GDAL | Predicts the most likely crash ahead and how it unfolds; costs it; renders it in 3D |
+| `scenario-engine/` | C++17, Vulkan (headless), GLSL, cpp-httplib, GDAL | Predicts the most likely crash ahead and how it unfolds; road-ahead risk on mountain routes; costs it; renders it in 3D |
 | `training/` | Python, scikit-learn | Synthetic labelled scenarios and a training/evaluation script |
 | `proto/` | Protocol Buffers | The single contract both sides are generated from |
 | `schemas/` | JSON Schema | Kafka message contracts (`dispatch.notification` v1) |
@@ -204,6 +220,123 @@ backfilled.
 - **On the truck page:** the 3D clip, the cost breakdown and what-if controls (speed, following distance, surface, load, engine brake), with the saving shown against the current plan.
 - **Scripted messages:** black ice, brake temperature and hours-of-service notifications arrive like Kafka messages. Pass `--kafka` to send them through the broker.
 
+## Road ahead on mountain corridors
+
+### Routes (`scenario-engine/src/route.cpp`)
+
+| Route | What's modelled |
+|---|---|
+| `i70-wb-eisenhower-vail` | Georgetown Hill, Eisenhower Tunnel (1.64%, dry inside, hazmat prohibited), Straight Creek 7% for 5.5 mi with ramps at MP 212 and 209, Dillon, Ten Mile Canyon, Vail Pass (7% pitches, trucks over 15 t limited to 45 mph, ramps at MP 185.7 and 182.3) |
+| `i70-wb-hazmat-loveland` | The mandated hazmat routing: US-6 over Loveland Pass (11,992 ft, hairpins, 6-7% both sides), back to I-70 at Silverthorne |
+| `i5-nb-grapevine` | Tejon Summit, the brake-check area, Grapevine Hill 6% for 5 mi with escape ramps 3.3 and 3.6 mi from its top |
+| `i80-wb-donner` | Truckee to Donner Summit (7,239 ft) and 3-6% for about 30 mi down the west slope through the chain areas |
+
+Grades, lengths, mileposts and ramp locations come from published sources (CDOT, Caltrans, CHP, the Colorado
+Sun, crashforensics.com; listed per route in the API and UI). They are approximate profiles, not surveyed
+alignments; the elevation checks in the tests hold them to the published summit and valley elevations.
+
+### Scoring the road ahead
+
+Each segment in the window is run through the same demand-vs-capacity physics as the 3D corridors, in order,
+**carrying brake temperature and speed from one segment to the next**: a long climb lets the brakes cool, a
+long descent heats them for the curve at the bottom, and a live truck starts with brakes warmed by the
+5 miles behind it. Conditions can differ by elevation (wet below a snow line, snow above it; tunnels are dry).
+Posted truck limits are followed as closely as the driver follows curve advisories.
+
+For each hazard the engine returns a dispatcher sentence, the mechanism, where it peaks, brake temperature,
+cost if it happens, and **advice that is re-scored to confirm it works**: the least intrusive fix first
+(engine brake at the current speed), then lower speeds, then smooth braking before curves, chains or holding
+the load when no speed is safe. Compliance checks flag hazmat-tunnel rules, likely chain law and truck limits.
+Each hazard carries a ready-made `/predict` request for a 3D scene of that stretch.
+
+```bash
+tv-scenario routes
+echo '{"fromMilepost":216,"truck":{"cargo":"dry_van"},"driver":{"speedMps":26.8,"usesEngineBrake":false},
+       "conditions":{"surface":"wet","snowLineFt":10500,"aboveSnowLine":"snow"}}' > req.json
+tv-scenario ahead i70-wb-eisenhower-vail req.json
+# "This truck (80,000 lb dry van, 60 mph) reaches a 7% downgrade in 2.3 mi (Straight Creek descent, MP 212.7)
+#  on a wet road. Brake fade and a runaway is the likely failure: brakes reach about 662°C by MP 208.2."
+```
+
+### In the backend and UI
+
+- **Pre-trip** (`POST /api/v1/trips/assess`, UI *Trips*): the whole route for this load, speed and weather. A
+  hazmat load on a route with a tunnel ban is also assessed on the mandated detour, side by side.
+- **Live** (`RoadAheadWorker`, UI *Road ahead* and the truck page): trucks with fresh positions are map-matched
+  to a route (direction-aware; hazmat loads match the hazmat routing on shared stretches) and the next 30 miles
+  are scored every 15 s. A hazard that is likely enough (calibrated ≥ 30%) and close enough (≤ 25 min) puts one
+  notification in the inbox, opens a **case**, and queues the 3D clip.
+- **Cases** (UI *Cases*): acknowledgement, the instruction given (slow down to N mph, engine brake, hold,
+  reroute, chain up), the **re-scored risk after the instruction**, and the outcome. Every entry goes into a
+  hash-chained, file-backed ledger (`data/evidence.jsonl`); `GET /api/v1/evidence/verify` checks the chain and
+  `GET /api/v1/cases/{id}/packet` exports a self-contained, verifiable record for claims review or counsel.
+
+## Telematics adapters
+
+| Source | How | Notes |
+|---|---|---|
+| Samsara | `GET /fleet/vehicles/stats/feed?types=gps,ecuSpeedMph,engineStates` every 5 s, following `endCursor`; `GET /safety-events/stream` every 30 s | ECU speed preferred over GPS speed; camera events map to harsh brake, cornering, speeding, following distance, forward-collision warning; crashes become pilot outcomes; HTTP 429 backs off; a token without the safety scope still streams positions |
+| Motive | `GET /v1/vehicle_locations` (paged) | Last-known fixes; only newer fixes are used. Speed unit is configurable (assumed mph; confirm on a live account) |
+| Anything else | `POST /api/v1/telemetry` | Vendor-neutral `TelemetryPoint` batches |
+
+Trucks are matched across vendors by normalised name ("Truck 201" → `truck-201`) or an explicit
+`Terravision:Telematics:VehicleMap` entry. *Telematics sources* in the UI shows lag, volume and errors per source.
+Configure with `Terravision:Telematics:Samsara:ApiToken` / `BaseUrl` and `Terravision:Telematics:Motive:ApiKey`.
+Field names follow the vendors' API references; the adapters are tested against recorded-shape responses and a
+mock server, not against live accounts.
+
+## Calibration
+
+Every segment a tracked truck is about to drive becomes an open prediction per mechanism (the score just before
+it enters). Outcomes mark it as happened: a vendor crash event (incident), hard braking or a forward-collision
+warning (rear-end near miss), a reported runaway-ramp use or a claim (`POST /api/v1/outcomes`, or the case page).
+When the truck clears the segment, or the window expires, the rest resolve as "didn't happen". Near misses count
+on purpose: crashes are rare, near misses outnumber them and show risk earlier, so the calibrated number is the
+chance of a near miss or worse on that stretch.
+
+The fit (`Calibrator`) is a beta calibration per mechanism (handles physics scores that saturate near 1) with a
+prior centred on "no change", then observed rates per score band shrunk toward that curve and made monotone,
+plus a per-corridor offset shrunk toward zero. Below 50 resolved predictions (or 5 positives) scores pass
+through unchanged and are labelled *physics score*; 300 and 30 for *calibrated*. Historical outcomes can be
+imported with `POST /api/v1/calibration/observations`. The UI *Calibration* page shows reliability diagrams,
+Brier scores before and after, and which corridors run riskier than the fleet curve.
+
+`tools/simulate_pilot.py` loads invented pilot outcomes so the demo shows calibration at work; they are labelled
+`simulated` everywhere and removable with `--clear`.
+
+## Mountain demo
+
+```bash
+# 1. scenario engine
+scenario-engine/build/tv-scenario-server --listen 127.0.0.1:8090 --renders ./renders
+# 2. mock Samsara + Motive driving five trucks over the routes (3x speed)
+python3 tools/mock_telematics.py --scenario http://localhost:8090 --port 8095 --speed 3
+# 3. API polling the mock vendors
+Terravision__Telematics__Samsara__ApiToken=demo Terravision__Telematics__Samsara__BaseUrl=http://localhost:8095 \
+Terravision__Telematics__Motive__ApiKey=demo Terravision__Telematics__Motive__BaseUrl=http://localhost:8095 \
+dotnet run --project backend/src/Terravision.Api -p:EnableKafka=false -p:EnableVisionGrpc=false
+# 4. UI: cd web/dispatch-ui && npm start
+# 5. conditions, load profiles, pre-trip plans (and simulated pilot outcomes)
+python3 tools/demo_mountain.py --api http://localhost:5080 --pilot
+```
+
+Truck 301 (loaded van, engine brake off) heads into Straight Creek and Vail Pass; 302 is a hazmat tanker on the
+Loveland detour in snow; 303 (Motive) runs the Grapevine; 304 is an empty trailer over Donner in snow; 305
+(Motive) is a flatbed on Vail Pass with the engine brake on. Warnings arrive in the inbox with a case; record
+an action on the case and the residual risk is computed and logged.
+
+## Rendering speed
+
+| Change | Effect (960×540, 2× supersampled, Mesa lavapipe, 2 cores) |
+|---|---|
+| Static meshes split into tiles, frustum-culled per pass (camera and sun shadow box) with draw distances for small detail | ~870k → ~80k triangles per frame |
+| Static shadow casters rendered once per clip into a cached depth map; only vehicles re-rendered each frame | shadow pass ~60k → ~2k triangles per frame |
+| Frames streamed raw into ffmpeg from a writer thread (box-filter downsample off the render thread) instead of a PNG per frame | ~95 ms per frame of PNG compression removed from the critical path |
+| Preview pass (640×360, no supersampling, 15 fps) queued ahead of the full clip | first moving picture in ~9 s |
+
+A 10-second showcase clip went from about 3 minutes to **53 s**; the preview is ready in **~9 s**. A test renders
+the same frames with and without the shadow cache and checks they match. On a GPU both should be seconds.
+
 ## Dispatcher UI (`web/dispatch-ui`)
 
 ```bash
@@ -290,7 +423,18 @@ python3 tools/send_notification.py --title "Ice on I-80 near Evanston" --severit
 | GET | `/api/v1/vehicles/{id}/frames`, `/api/v1/frames/{id}`, `/api/v1/frames/{id}/image` | analysed dashcam frames (latest 25 per truck) |
 | GET / POST | `/api/v1/alerts`, `/api/v1/alerts/{id}/acknowledge` | alert list; acknowledge with `{ user, note }` |
 | GET / POST | `/api/v1/notifications`, `/{id}/read`, `/read-all` | dispatcher inbox; POST the Kafka envelope to send |
-| WS | `/hubs/fleet` | SignalR: `assessmentUpdated`, `eventsDetected`, `alertRaised`, `alertUpdated`, `frameAnalyzed`, `notificationReceived`, `notificationsRead` |
+| GET | `/api/v1/routes`, `/api/v1/routes/{id}?step=` | mountain routes; segments and elevation profile |
+| GET / PUT | `/api/v1/routes/{id}/conditions` | `{ surface, snowLineFt, aboveSnowLine, visibilityM, night }` |
+| POST | `/api/v1/trips/assess` | pre-trip plan (truck, route, load, speed, engine brake, weather); opens a case |
+| GET / POST | `/api/v1/vehicles/{id}/road-ahead` | live road ahead (`?fresh=true` to recompute); POST what-if overrides, `render: true` for the 3D clip |
+| GET | `/api/v1/fleet/road-ahead` | one road-ahead summary per tracked truck |
+| GET | `/api/v1/cases`, `/api/v1/cases/{id}`, `/api/v1/cases/{id}/packet` | cases, timeline, verifiable export |
+| POST | `/api/v1/cases/{id}/acknowledge`, `/api/v1/cases/{id}/actions` | `{ user, note }`; `{ user, action, speedMph?, engineBrake?, routeId?, note }` → residual risk |
+| GET | `/api/v1/evidence`, `/api/v1/evidence/verify` | ledger entries; chain verification |
+| POST | `/api/v1/outcomes` | `{ vehicleId, kind: incident\|near_miss\|none, mechanism?, caseId?, source, note }` |
+| GET / POST / DELETE | `/api/v1/calibration`, `/api/v1/calibration/observations` | fits and reliability; bulk import; clear (`?source=simulated`) |
+| GET | `/api/v1/integrations` | telematics source health and vehicle id map |
+| WS | `/hubs/fleet` | SignalR: `assessmentUpdated`, `eventsDetected`, `alertRaised`, `alertUpdated`, `frameAnalyzed`, `notificationReceived`, `notificationsRead`, `roadAheadUpdated`, `caseUpdated` |
 | GET | `/health` | liveness + whether vision is configured |
 
 ## Design notes
@@ -320,12 +464,16 @@ python3 tools/send_notification.py --title "Ice on I-80 near Evanston" --severit
 | .NET Domain/Application/Api build (warnings as errors) | ✅ |
 | API end to end over HTTP with `tools/simulate_fleet.py` | ✅ risky trucks → Critical with alerts, normal → Low |
 | `Terravision.Infrastructure.Vision` (gRPC client), `Terravision.Infrastructure.Kafka` (consumer) + real xUnit runner | ⚠️ **not compiled**: need NuGet packages |
-| .NET tests incl. history, track, alert book, notification validation/dedupe/expiry/inbox | ✅ 31 pass (xUnit stand-in) |
+| .NET tests incl. history, track, alert book, notification validation/dedupe/expiry/inbox; Samsara/Motive mapping, cursors, 429 and missing scopes; evidence chain and tamper detection; calibration fit, saturation, corridor offsets, pilot-loop resolution; road-ahead matching, notify-once, residual risk, hazmat detour | ✅ 51 pass (xUnit stand-in) |
+| Mountain demo end to end: mock Samsara + Motive → adapters → road-ahead worker → inbox + cases → actions with residual risk; UI pages in headless Chrome | ✅ no app console errors (map tiles can't load offline) |
+| Samsara / Motive against live accounts | ⚠️ not run: no credentials here; field names from the vendors' API references |
 | Angular production build | ✅ no errors or warnings |
 | UI against the live API in headless Chrome: all screens, frame overlay with real YOLO11n detections, acknowledge flow, notification inbox, day/night | ✅ no console errors |
 | Notifications via REST: accept, duplicate ignored, unsafe link rejected, SignalR push | ✅ |
 | Kafka consumer against a real broker | ⚠️ not run: no Kafka broker or NuGet here; it shares its handler with the tested REST path |
-| Scenario engine tests: physics vs published braking/rollover figures, each corridor's predicted incident, trajectories (rollover ends on its side, rear-end shoves the car, no pass-through), costs, dataset | ✅ 17 pass |
+| Scenario engine tests: physics vs published braking/rollover figures, each corridor's predicted incident, trajectories (rollover ends on its side, rear-end shoves the car, no pass-through), costs, dataset; route profiles vs published elevations, Straight Creek runaway and advice that fixes it, brake heat carried between segments and warmed for live trucks, hazmat/chain compliance, renderable route scenes, JSON | ✅ 26 pass |
+| Renderer tests: cached static shadows match a full shadow pass; tiles behind the camera are culled | ✅ 2 pass (lavapipe) |
+| Render timing, 10 s clip at 960×540 ×2 SS on lavapipe | ✅ ~3 min → 53 s; preview ~9 s |
 | Vulkan renderer on Mesa lavapipe: all 7 corridors to MP4, shadows and procedural materials | ✅ (no GPU here: GPU path not exercised) |
 | Scenario server, API proxy, map matching, auto-prediction notifications, UI panel and library against the live demo | ✅ no console errors |
 | Model training on 20k synthetic rows | ✅ accuracy 0.755 vs 0.470 baseline |
@@ -335,7 +483,7 @@ python3 tools/send_notification.py --title "Ice on I-80 near Evanston" --severit
 ## Next steps
 
 1. Build the TensorRT backend on a GPU box and run the kernel parity test (`ctest`).
-2. Add a Samsara adapter (webhooks + stats feed → `TelemetryPoint`, safety-event media → frames).
+2. Run the Samsara and Motive adapters against a pilot fleet's accounts; pull safety-event video into the frame pipeline.
 3. Persist events and assessments to PostGIS, and generate training sets from history with `FeatureBuilder`.
-4. Fit the model on labelled incidents, then calibrate (reliability curve) before showing probabilities.
+4. Start a pilot on one corridor (I-70 or the Grapevine): replace the simulated outcomes with real ones, and add live weather (NWS) and DOT chain-law feeds to set route conditions automatically.
 5. Fine-tune YOLO on fleet dashcam data (debris, work zones, night/rain), and replace the fixed ego-lane trapezoid with a lane-segmentation head.

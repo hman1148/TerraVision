@@ -179,3 +179,28 @@ main {
     display: none;
   }
 }
+
+.tool-link {
+  display: inline-grid;
+  place-items: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  border-radius: 50%;
+  color: rgba(255, 255, 255, 0.82);
+  text-decoration: none;
+  font-size: 1rem;
+}
+
+.tool-link:hover {
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+}
+
+.tool-link.active {
+  background: rgba(255, 255, 255, 0.18);
+  color: #fff;
+}
+
+.tool-link:focus-visible {
+  outline: 2px solid #fff;
+}

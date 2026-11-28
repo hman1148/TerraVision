@@ -732,14 +732,22 @@ AheadResult assessRoadAhead(const Route& route, const AheadRequest& req, double 
     out.fromStationM = from;
     out.toStationM = to;
     out.fromMilepost = route.milepostAt(from);
-    const WindowEval w = evaluateWindow(route, req, from, to);
+    // A truck already on the route arrives with brakes heated (or cooled) by the road behind it.
+    AheadRequest live = req;
+    if (req.warmupM > 0 && from > 50) {
+        const WindowEval warm = evaluateWindow(route, req, std::max(0.0, from - req.warmupM), from);
+        live.base.initialBrakeTempC = warm.tempOut;
+    }
+    out.brakeTempNowC = live.base.initialBrakeTempC;
+    const AheadRequest& rq = live;
+    const WindowEval w = evaluateWindow(route, rq, from, to);
     out.segments = w.segs;
 
     // Expected arrival times along the window from the brake profile speeds (planned speed, or faster in a runaway).
     auto etaTo = [&](double target) {
         double t = 0;
         for (double s = from; s < target; s += 25) {
-            ScenarioInput in = req.base;
+            ScenarioInput in = rq.base;
             in.startStationM = s;
             t += 25 / std::max(3.0, plannedSpeed(*route.road, in, s));
         }
@@ -770,15 +778,15 @@ AheadResult assessRoadAhead(const Route& route, const AheadRequest& req, double 
         h.peakDistanceAheadM = std::max(0.0, s.top.stationM - from);
         h.peakMilepost = route.milepostAt(s.top.stationM);
         h.etaS = etaTo(s.startStationM);
-        h.headline = headlineFor(route, req, h);
-        h.advice = adviseFor(route, req, from, s);
+        h.headline = headlineFor(route, rq, h);
+        h.advice = adviseFor(route, rq, from, s);
         ScenarioResult sr;
         sr.mostLikely = s.top;
         sr.crashLikelihood = s.top.likelihood;
         sr.impactSpeedMps = s.top.speedAtEventMps;
-        sr.severity = severityFor(s.top.type, s.top.speedAtEventMps, req.base.truck);
+        sr.severity = severityFor(s.top.type, s.top.speedAtEventMps, rq.base.truck);
         h.severity = sr.severity;
-        h.cost = estimateCost(sr, req.base.truck, req.cost);
+        h.cost = estimateCost(sr, rq.base.truck, rq.cost);
         out.expectedCarrierExposureUsd += h.cost.expectedCarrierExposure;
         // 3D scene: ~4.5 km before the peak to 1.5 km after (the descent that heats the brakes, then the event).
         const double centre = s.top.stationM;
@@ -787,10 +795,10 @@ AheadResult assessRoadAhead(const Route& route, const AheadRequest& req, double 
         h.sceneStartStationM = std::max(0.0, std::max(from, s.startStationM - 600.0) - sceneStart);
         // Brake temperature where the truck enters the scene, from the carried profile.
         {
-            AheadRequest q = req;
+            AheadRequest q = rq;
             const double entry = sceneStart + h.sceneStartStationM;
             const WindowEval pre = evaluateWindow(route, q, from, std::max(from + 21, entry));
-            h.sceneInitialBrakeTempC = entry > from + 21 ? pre.tempOut : req.base.initialBrakeTempC;
+            h.sceneInitialBrakeTempC = entry > from + 21 ? pre.tempOut : rq.base.initialBrakeTempC;
         }
         out.hazards.push_back(h);
     }

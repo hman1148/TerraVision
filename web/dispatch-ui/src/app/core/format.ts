@@ -133,3 +133,70 @@ export const CARGO_LABEL: Record<string, string> = {
   hazmat_tanker: 'Hazmat tanker',
   empty: 'Empty trailer',
 };
+
+// ---------------------------------------------------------------- road ahead
+
+export const MECHANISM_LABEL: Record<string, string> = {
+  runaway: 'Brake fade / runaway',
+  rollover: 'Rollover',
+  run_off_road: 'Run-off-road',
+  jackknife: 'Jackknife',
+  rear_end: 'Rear-end',
+  none: 'None likely',
+};
+
+export const MECHANISM_ICON: Record<string, string> = {
+  runaway: 'pi pi-angle-double-down',
+  rollover: 'pi pi-replay',
+  run_off_road: 'pi pi-directions',
+  jackknife: 'pi pi-sitemap',
+  rear_end: 'pi pi-car',
+  none: 'pi pi-check-circle',
+};
+
+/** Risk colour for a likelihood: same scale as the risk bands (Critical >= 60%, High >= 30%, Moderate >= 15%). */
+export function likelihoodColor(p: number | null | undefined): string {
+  if (p == null) return '#7c8794';
+  if (p >= 0.6) return '#e5484d';
+  if (p >= 0.3) return '#f2b705';
+  if (p >= 0.15) return '#7a9cc6';
+  return '#7c8794';
+}
+
+export function likelihoodSeverity(p: number | null | undefined): 'danger' | 'warn' | 'info' | 'secondary' {
+  if (p == null) return 'secondary';
+  if (p >= 0.6) return 'danger';
+  if (p >= 0.3) return 'warn';
+  if (p >= 0.15) return 'info';
+  return 'secondary';
+}
+
+export const CALIBRATION_LABEL: Record<string, string> = {
+  uncalibrated: 'Physics score',
+  provisional: 'Provisional calibration',
+  calibrated: 'Calibrated',
+  'n/a': '',
+};
+
+export const CALIBRATION_HINT: Record<string, string> = {
+  uncalibrated: 'Not enough resolved outcomes yet: this is the physics score (demand vs capacity), not a fitted probability.',
+  provisional: 'Fitted to the fleet’s resolved outcomes, but there are still few of them.',
+  calibrated: 'Fitted to the fleet’s resolved outcomes: chance of a near miss or worse on this stretch.',
+};
+
+export const SURFACES = [
+  { label: 'Dry', value: 'dry' },
+  { label: 'Wet', value: 'wet' },
+  { label: 'Snow', value: 'snow' },
+  { label: 'Ice', value: 'ice' },
+];
+
+export const CASE_ACTION_LABEL: Record<string, string> = {
+  slow_down: 'Slow down',
+  engine_brake: 'Engine brake and low gear',
+  hold: 'Hold the truck',
+  reroute: 'Reroute',
+  chain_up: 'Chain up',
+  driver_briefed: 'Driver briefed',
+  no_action: 'No action needed',
+};

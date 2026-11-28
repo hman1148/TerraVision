@@ -8,6 +8,15 @@
     <a routerLink="/fleet" routerLinkActive="active" ariaCurrentWhenActive="page">
       <i class="pi pi-truck" aria-hidden="true"></i> Fleet
     </a>
+    <a routerLink="/road-ahead" routerLinkActive="active" ariaCurrentWhenActive="page">
+      <i class="pi pi-sort-amount-down" aria-hidden="true"></i> Road ahead
+    </a>
+    <a routerLink="/trips" routerLinkActive="active" ariaCurrentWhenActive="page">
+      <i class="pi pi-map-marker" aria-hidden="true"></i> Trips
+    </a>
+    <a routerLink="/cases" routerLinkActive="active" ariaCurrentWhenActive="page">
+      <i class="pi pi-folder-open" aria-hidden="true"></i> Cases
+    </a>
     <a routerLink="/map" routerLinkActive="active" ariaCurrentWhenActive="page">
       <i class="pi pi-map" aria-hidden="true"></i> Map
     </a>
@@ -23,6 +32,12 @@
   </nav>
 
   <div class="tools">
+    <a routerLink="/calibration" routerLinkActive="active" class="tool-link" pTooltip="Calibration" tooltipPosition="bottom" aria-label="Calibration">
+      <i class="pi pi-chart-scatter" aria-hidden="true"></i>
+    </a>
+    <a routerLink="/integrations" routerLinkActive="active" class="tool-link" pTooltip="Telematics sources" tooltipPosition="bottom" aria-label="Telematics sources">
+      <i class="pi pi-link" aria-hidden="true"></i>
+    </a>
     <span class="status" [class]="'status ' + hub.status()" role="status">
       <span class="dot" aria-hidden="true"></span>{{ statusLabel() }}
     </span>

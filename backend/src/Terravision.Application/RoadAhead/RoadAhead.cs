@@ -320,6 +320,8 @@ public sealed class RoadAheadService(
         var body = BuildRequest(plan with { RouteId = match.RouteId }, match.StationM, speed, headway,
             fatigued: false);
         body["lookaheadM"] = options.LookaheadMiles * Mile;
+        // The truck has been driving the route behind it: warm the brakes up over the last 5 miles.
+        body["warmupM"] = 8000;
         body["render"] = render;
         if (overrides is not null) Merge(body, overrides);
         var (status, res) = await engine.AssessAsync(match.RouteId, body, ct);
@@ -583,6 +585,12 @@ public sealed class RoadAheadService(
             top["calibrated"] = Math.Round(c.Calibrated, 3);
         }
         res["expectedCarrierExposureUsd"] = (res["hazards"] as JsonArray ?? []).Sum(h => h?["expectedCarrierExposureUsd"].Num() ?? 0);
+        // Any incident in the window, from the calibrated per-segment values (the raw physics product saturates fast).
+        res["crashLikelihoodRaw"] = res["crashLikelihood"]?.DeepClone();
+        var none = 1.0;
+        foreach (var s in (res["segments"] as JsonArray ?? []).OfType<JsonObject>())
+            none *= 1 - (s["top"]?["calibrated"].Num() ?? 0);
+        res["crashLikelihood"] = Math.Round(1 - none, 3);
         res["calibration"] = new JsonObject
         {
             ["status"] = statuses.Count == 0 ? "n/a" : statuses.Contains("uncalibrated") ? "uncalibrated" : statuses.Contains("provisional") ? "provisional" : "calibrated",

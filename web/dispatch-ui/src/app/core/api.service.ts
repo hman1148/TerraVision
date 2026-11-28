@@ -16,6 +16,22 @@ import {
   ScorePoint,
   StoredFrame,
   TrackPoint,
+  RouteSummary,
+  RouteDetail,
+  RouteConditions,
+  RoadAheadResult,
+  RoadAheadBrief,
+  PreTripRequest,
+  PreTripResult,
+  TripPlan,
+  CaseSummary,
+  CaseDetail,
+  EvidenceRecord,
+  VerifyResult,
+  CaseActionRequest,
+  OutcomeRequest,
+  CalibrationReport,
+  IntegrationsReport,
 } from './models';
 
 /** Thin typed client over /api/v1. Paths are relative; the dev server proxies them (proxy.conf.json). */
@@ -99,6 +115,11 @@ export class ApiService {
     return this.http.post<ScenarioResult>(`${this.base}/scenarios/predict`, { corridorId, ...(overrides ?? {}) });
   }
 
+  /** Prediction from a ready-made request (a road-ahead hazard's predictRequest), merged with what-if overrides. */
+  scenarioFromRequest(request: Record<string, unknown>, overrides: ScenarioOverrides | null = null): Observable<ScenarioResult> {
+    return this.http.post<ScenarioResult>(`${this.base}/scenarios/predict`, deepMerge(request, (overrides ?? {}) as Record<string, unknown>));
+  }
+
   renderStatus(key: string): Observable<RenderStatus> {
     return this.http.get<RenderStatus>(`${this.base}/scenarios/renders/${encodeURIComponent(key)}`);
   }
@@ -106,4 +127,100 @@ export class ApiService {
   acknowledge(alertId: string, user: string, note: string | null): Observable<AlertRecord> {
     return this.http.post<AlertRecord>(`${this.base}/alerts/${encodeURIComponent(alertId)}/acknowledge`, { user, note });
   }
+
+  // ---------------------------------------------------------------- road ahead
+
+  routes(): Observable<RouteSummary[]> {
+    return this.http.get<RouteSummary[]>(`${this.base}/routes`);
+  }
+
+  route(id: string, step = 200): Observable<RouteDetail> {
+    return this.http.get<RouteDetail>(`${this.base}/routes/${encodeURIComponent(id)}`, { params: new HttpParams().set('step', step) });
+  }
+
+  routeConditions(): Observable<Record<string, RouteConditions>> {
+    return this.http.get<Record<string, RouteConditions>>(`${this.base}/routes/conditions`);
+  }
+
+  setRouteConditions(id: string, c: RouteConditions): Observable<RouteConditions> {
+    return this.http.put<RouteConditions>(`${this.base}/routes/${encodeURIComponent(id)}/conditions`, c);
+  }
+
+  fleetRoadAhead(): Observable<RoadAheadBrief[]> {
+    return this.http.get<RoadAheadBrief[]>(`${this.base}/fleet/road-ahead`);
+  }
+
+  roadAhead(vehicleId: string, fresh = false): Observable<RoadAheadResult> {
+    return this.http.get<RoadAheadResult>(`${this.base}/vehicles/${encodeURIComponent(vehicleId)}/road-ahead`, {
+      params: new HttpParams().set('fresh', fresh),
+    });
+  }
+
+  roadAheadWhatIf(vehicleId: string, overrides: Record<string, unknown>): Observable<RoadAheadResult> {
+    return this.http.post<RoadAheadResult>(`${this.base}/vehicles/${encodeURIComponent(vehicleId)}/road-ahead`, overrides);
+  }
+
+  assessTrip(req: PreTripRequest): Observable<PreTripResult> {
+    return this.http.post<PreTripResult>(`${this.base}/trips/assess`, req);
+  }
+
+  trips(): Observable<TripPlan[]> {
+    return this.http.get<TripPlan[]>(`${this.base}/trips`);
+  }
+
+  // ---------------------------------------------------------------- cases & evidence
+
+  cases(vehicleId?: string): Observable<CaseSummary[]> {
+    let params = new HttpParams().set('limit', 500);
+    if (vehicleId) params = params.set('vehicleId', vehicleId);
+    return this.http.get<CaseSummary[]>(`${this.base}/cases`, { params });
+  }
+
+  caseDetail(caseId: string): Observable<CaseDetail> {
+    return this.http.get<CaseDetail>(`${this.base}/cases/${encodeURIComponent(caseId)}`);
+  }
+
+  acknowledgeCase(caseId: string, user: string, note: string | null): Observable<EvidenceRecord> {
+    return this.http.post<EvidenceRecord>(`${this.base}/cases/${encodeURIComponent(caseId)}/acknowledge`, { user, note });
+  }
+
+  caseAction(caseId: string, req: CaseActionRequest): Observable<{ action: EvidenceRecord; residual?: EvidenceRecord; assessment?: RoadAheadResult }> {
+    return this.http.post<{ action: EvidenceRecord; residual?: EvidenceRecord; assessment?: RoadAheadResult }>(
+      `${this.base}/cases/${encodeURIComponent(caseId)}/actions`,
+      req,
+    );
+  }
+
+  casePacketUrl(caseId: string): string {
+    return `${this.base}/cases/${encodeURIComponent(caseId)}/packet`;
+  }
+
+  recordOutcome(req: OutcomeRequest): Observable<{ matchedPredictions: number; caseId: string | null }> {
+    return this.http.post<{ matchedPredictions: number; caseId: string | null }>(`${this.base}/outcomes`, req);
+  }
+
+  verifyEvidence(): Observable<VerifyResult> {
+    return this.http.get<VerifyResult>(`${this.base}/evidence/verify`);
+  }
+
+  calibration(): Observable<CalibrationReport> {
+    return this.http.get<CalibrationReport>(`${this.base}/calibration`);
+  }
+
+  integrations(): Observable<IntegrationsReport> {
+    return this.http.get<IntegrationsReport>(`${this.base}/integrations`);
+  }
+}
+
+/** Objects merge recursively; anything else in `b` replaces `a`. */
+export function deepMerge(a: Record<string, unknown>, b: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...a };
+  for (const [k, v] of Object.entries(b)) {
+    const cur = out[k];
+    out[k] =
+      v && typeof v === 'object' && !Array.isArray(v) && cur && typeof cur === 'object' && !Array.isArray(cur)
+        ? deepMerge(cur as Record<string, unknown>, v as Record<string, unknown>)
+        : v;
+  }
+  return out;
 }

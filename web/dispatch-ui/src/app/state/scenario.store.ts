@@ -10,7 +10,11 @@ import { RenderStatus, ScenarioOverrides, ScenarioResult } from '../core/models'
 export interface ScenarioTarget {
   vehicleId?: string;
   corridorId?: string;
+  /** A ready-made /predict request (e.g. a road-ahead hazard's scene); what-ifs merge into it. */
+  baseRequest?: Record<string, unknown>;
 }
+
+const IN_PROGRESS = ['queued', 'rendering_preview', 'preview_ready', 'rendering'];
 
 interface ScenarioState {
   target: ScenarioTarget | null;
@@ -31,7 +35,10 @@ export const ScenarioStore = signalStore(
   withComputed((store) => ({
     clipUrl: computed(() => (store.render()?.status === 'done' ? store.render()!.clipUrl ?? null : null)),
     posterUrl: computed(() => (store.render()?.status === 'done' ? store.render()!.posterUrl ?? null : null)),
-    rendering: computed(() => ['queued', 'rendering'].includes(store.render()?.status ?? '')),
+    rendering: computed(() => IN_PROGRESS.includes(store.render()?.status ?? '')),
+    /** Low-resolution preview, shown while the full-quality clip is still rendering. */
+    previewUrl: computed(() => (store.render()?.status !== 'done' ? store.render()?.previewUrl ?? null : null)),
+    previewPosterUrl: computed(() => store.render()?.previewPosterUrl ?? null),
     isWhatIf: computed(() => store.overrides() !== null),
     exposureDelta: computed(() => {
       const r = store.result(), b = store.baseline();
@@ -45,7 +52,7 @@ export const ScenarioStore = signalStore(
           timer(1500, 2000).pipe(
             switchMap(() => api.renderStatus(key).pipe(catchError(() => EMPTY))),
             tap((render) => patchState(store, { render })),
-            takeWhile((r) => r.status === 'queued' || r.status === 'rendering'),
+            takeWhile((r) => IN_PROGRESS.includes(r.status), true),
           ),
         ),
       ),
@@ -65,7 +72,9 @@ export const ScenarioStore = signalStore(
           switchMap(({ target, overrides }) => {
             const call = target.vehicleId
               ? api.vehicleScenario(target.vehicleId, overrides)
-              : api.corridorScenario(target.corridorId!, overrides);
+              : target.baseRequest
+                ? api.scenarioFromRequest(target.baseRequest, overrides)
+                : api.corridorScenario(target.corridorId!, overrides);
             return call.pipe(
               tap((result) => {
                 patchState(store, (s) => ({

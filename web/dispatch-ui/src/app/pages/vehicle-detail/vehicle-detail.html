@@ -36,10 +36,41 @@
       </dl>
     </header>
 
-    <section class="panel scenario" aria-labelledby="scenarioTitle">
-      <h2 id="scenarioTitle">Predicted incident</h2>
-      <tv-scenario-panel [target]="scenarioTarget()" (predicted)="onPredicted($event)" />
-    </section>
+    @if (roadAhead.value(); as ra) {
+      <section class="panel road" aria-labelledby="roadTitle">
+        <div class="road-head">
+          <div>
+            <h2 id="roadTitle">Road ahead</h2>
+            <p class="muted">{{ ra.routeName }}, at {{ ra.fromPosition }}. Next {{ (ra.toStationM - ra.fromStationM) / 1609.344 | number: '1.0-0' }} miles.</p>
+          </div>
+          <a routerLink="/road-ahead" [queryParams]="{ route: ra.routeId, vehicle: vehicleId() }" class="more">Route profile <i class="pi pi-arrow-right" aria-hidden="true"></i></a>
+        </div>
+        @for (c of ra.compliance; track $index) {
+          <p-message [severity]="c.code === 'hazmat_tunnel' ? 'error' : 'warn'" styleClass="compliance">{{ c.message }}</p-message>
+        }
+        <div class="road-hazards">
+          @for (h of ra.hazards.slice(0, 3); track h.segment.index) {
+            <tv-hazard-card [hazard]="h" [caseId]="$first ? activeCase() : null" (view3d)="showRoad3d(h)" />
+          } @empty {
+            <p class="muted">No segment in this window comes close to a physical limit at the current speed.</p>
+          }
+        </div>
+        @if (roadScene(); as s) {
+          <div class="road-scene">
+            <div class="road-head">
+              <h3>3D: {{ s.title }}</h3>
+              <p-button icon="pi pi-times" [text]="true" [rounded]="true" severity="secondary" ariaLabel="Close 3D view" (onClick)="roadScene.set(null)" />
+            </div>
+            <tv-scenario-panel [target]="s.target" />
+          </div>
+        }
+      </section>
+    } @else {
+      <section class="panel scenario" aria-labelledby="scenarioTitle">
+        <h2 id="scenarioTitle">Predicted incident</h2>
+        <tv-scenario-panel [target]="scenarioTarget()" (predicted)="onPredicted($event)" />
+      </section>
+    }
 
     <div class="grid">
       <section class="panel why" aria-labelledby="whyTitle">

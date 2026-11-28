@@ -2,7 +2,7 @@ import { Injectable, signal } from '@angular/core';
 import { HubConnection, HubConnectionBuilder, HubConnectionState, LogLevel } from '@microsoft/signalr';
 import { Observable, Subject } from 'rxjs';
 
-import { AlertRecord, DispatchNotification, FleetVehicleSummary, SafetyEvent, StoredFrame } from './models';
+import { AlertRecord, DispatchNotification, FleetVehicleSummary, RoadAheadBrief, SafetyEvent, StoredFrame } from './models';
 
 export type HubStatus = 'connecting' | 'live' | 'reconnecting' | 'offline';
 
@@ -22,6 +22,8 @@ export class FleetHubService {
   private readonly reconnected = new Subject<void>();
   private readonly notifications = new Subject<DispatchNotification>();
   private readonly notificationsRead = new Subject<string[]>();
+  private readonly roadAhead = new Subject<RoadAheadBrief>();
+  private readonly caseUpdated = new Subject<{ caseId: string; vehicleId?: string }>();
 
   readonly assessmentUpdated$: Observable<FleetVehicleSummary> = this.assessments.asObservable();
   readonly eventsDetected$: Observable<SafetyEvent[]> = this.events.asObservable();
@@ -31,6 +33,10 @@ export class FleetHubService {
   readonly notificationReceived$: Observable<DispatchNotification> = this.notifications.asObservable();
   /** Ids marked read elsewhere (another dispatcher); an empty array means "all". */
   readonly notificationsRead$: Observable<string[]> = this.notificationsRead.asObservable();
+  /** Road-ahead summary for a truck on a mountain route, after each monitoring pass. */
+  readonly roadAheadUpdated$: Observable<RoadAheadBrief> = this.roadAhead.asObservable();
+  /** A case changed (new warning, acknowledgement, action, outcome). */
+  readonly caseUpdated$: Observable<{ caseId: string; vehicleId?: string }> = this.caseUpdated.asObservable();
   /** Fires after a reconnect so stores can reload anything missed while offline. */
   readonly reconnected$: Observable<void> = this.reconnected.asObservable();
 
@@ -50,6 +56,8 @@ export class FleetHubService {
     this.connection.on('frameAnalyzed', (f: StoredFrame) => this.frames.next(f));
     this.connection.on('notificationReceived', (n: DispatchNotification) => this.notifications.next(n));
     this.connection.on('notificationsRead', (ids: string[]) => this.notificationsRead.next(ids));
+    this.connection.on('roadAheadUpdated', (b: RoadAheadBrief) => this.roadAhead.next(b));
+    this.connection.on('caseUpdated', (c: { caseId: string; vehicleId?: string }) => this.caseUpdated.next(c));
 
     this.connection.onreconnecting(() => this.status.set('reconnecting'));
     this.connection.onreconnected(() => {

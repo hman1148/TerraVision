@@ -93,6 +93,8 @@ struct RouteConditions {
 struct AheadRequest {
     double fromStationM = 0;
     double lookaheadM = 40'000;
+    /** Road already driven before fromStationM to warm the brakes up from (live trucks): 0 = start cold. */
+    double warmupM = 0;
     ScenarioInput base;                    // truck, driver (speed, headway, engine brake, ...)
     RouteConditions conditions;
     CostInputs cost;
@@ -149,6 +151,7 @@ struct AheadResult {
     std::vector<Hazard> hazards;           // segments worth a dispatcher's attention, soonest first
     std::vector<Compliance> compliance;
     double crashLikelihood = 0;            // any incident in the window
+    double brakeTempNowC = 0;              // estimated brake temperature at the start of the window
     double expectedCarrierExposureUsd = 0; // sum over hazards of likelihood x carrier direct cost
     std::vector<std::string> notes;
 };

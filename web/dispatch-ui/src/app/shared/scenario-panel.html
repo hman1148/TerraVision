@@ -15,6 +15,15 @@
       @if (store.clipUrl(); as clip) {
         <video [src]="clip" [poster]="store.posterUrl() ?? ''" autoplay muted loop playsinline controls
                [attr.aria-label]="'3D simulation: ' + r.mostLikely.label"></video>
+      } @else if (store.previewUrl(); as preview) {
+        <div class="preview">
+          <video [src]="preview" [poster]="store.previewPosterUrl() ?? ''" autoplay muted loop playsinline controls
+                 [attr.aria-label]="'3D simulation preview: ' + r.mostLikely.label"></video>
+          <p class="preview-note">
+            <span>Preview</span>
+            Full quality in progress ({{ (store.render()?.progress ?? 0) * 100 | number: '1.0-0' }}%)
+          </p>
+        </div>
       } @else if (likely()) {
         <div class="placeholder">
           <i class="pi pi-box" aria-hidden="true"></i>
@@ -36,8 +45,8 @@
       }
       <figcaption class="muted">
         {{ r.corridor.name }}
-        @if (r.corridor.terrainSource === 'synthetic') {
-          <span>(terrain generated for the demo, not surveyed)</span>
+        @if (r.corridor.terrainSource?.startsWith('synthetic')) {
+          <span>(terrain generated around the road profile, not surveyed)</span>
         }
       </figcaption>
     </figure>

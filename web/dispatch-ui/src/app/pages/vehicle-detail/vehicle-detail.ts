@@ -1,5 +1,7 @@
 import { DatePipe, DecimalPipe } from '@angular/common';
 import { ChangeDetectionStrategy, Component, computed, inject, input, signal } from '@angular/core';
+import { rxResource, takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { catchError, filter, of } from 'rxjs';
 import { RouterLink } from '@angular/router';
 import { ButtonModule } from 'primeng/button';
 import { ChartModule } from 'primeng/chart';
@@ -11,7 +13,10 @@ import { TimelineModule } from 'primeng/timeline';
 
 import { ApiService } from '../../core/api.service';
 import { BAND_COLOR, EVENT_META, EventMeta, eventMagnitude, featureValue, mph } from '../../core/format';
-import { ScenarioResult, StoredFrame } from '../../core/models';
+import { Hazard, ScenarioResult, StoredFrame } from '../../core/models';
+import { FleetHubService } from '../../core/fleet-hub.service';
+import { HazardCard } from '../../shared/hazard-card';
+import { ScenarioTarget } from '../../state/scenario.store';
 import { DriversList } from '../../shared/drivers-list';
 import { FleetMap } from '../../shared/fleet-map';
 import { FrameViewer } from '../../shared/frame-viewer';
@@ -40,6 +45,7 @@ import { VehicleDetailStore } from '../../state/vehicle-detail.store';
     FrameViewer,
     ScenarioPanel,
     ScorePlate,
+    HazardCard,
   ],
   templateUrl: './vehicle-detail.html',
   styleUrl: './vehicle-detail.scss',
@@ -58,6 +64,35 @@ export class VehicleDetail {
   protected readonly mph = mph;
   protected readonly selectedFrame = signal<StoredFrame | null>(null);
   protected readonly scenarioTarget = computed(() => ({ vehicleId: this.vehicleId() }));
+  /** ?case=... from a road-ahead notification. */
+  readonly case = input<string | undefined>(undefined);
+
+  private readonly hub = inject(FleetHubService);
+  private readonly roadTick = signal(0);
+  /** Road ahead when the truck is on a modeled mountain route (null otherwise). */
+  protected readonly roadAhead = rxResource({
+    params: () => ({ v: this.vehicleId(), t: this.roadTick() }),
+    stream: ({ params }) => this.api.roadAhead(params.v).pipe(catchError(() => of(null))),
+  });
+  protected readonly roadScene = signal<{ title: string; target: ScenarioTarget } | null>(null);
+  protected readonly cases = rxResource({
+    params: () => ({ v: this.vehicleId(), t: this.roadTick() }),
+    stream: ({ params }) => this.api.cases(params.v).pipe(catchError(() => of([]))),
+  });
+  protected readonly activeCase = computed(() => this.case() ?? this.cases.value()?.find((c) => c.status !== 'closed')?.caseId ?? null);
+
+  private subscribeRoadAhead(): void {
+    this.hub.roadAheadUpdated$
+      .pipe(filter((b) => b.vehicleId === this.vehicleId()), takeUntilDestroyed())
+      .subscribe(() => this.roadTick.update((t) => t + 1));
+    this.hub.caseUpdated$
+      .pipe(filter((c) => !c.vehicleId || c.vehicleId === this.vehicleId()), takeUntilDestroyed())
+      .subscribe(() => this.roadTick.update((t) => t + 1));
+  }
+
+  protected showRoad3d(h: Hazard): void {
+    this.roadScene.set({ title: `${h.segment.name}`, target: { corridorId: h.scene.sceneId, baseRequest: h.predictRequest } });
+  }
   protected readonly prediction = signal<{ lat: number; lon: number; label: string; path: { lat: number; lon: number }[] } | null>(null);
 
   protected onPredicted(r: ScenarioResult): void {
@@ -129,6 +164,7 @@ export class VehicleDetail {
   constructor() {
     // rxMethod accepts a signal: reloads whenever the route's vehicleId changes.
     this.store.load(this.vehicleId);
+    this.subscribeRoadAhead();
   }
 
   protected openFrame(f: StoredFrame): void {

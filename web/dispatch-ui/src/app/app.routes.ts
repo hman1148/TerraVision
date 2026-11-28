@@ -13,6 +13,36 @@ export const routes: Routes = [
     loadComponent: () => import('./pages/vehicle-detail/vehicle-detail').then((m) => m.VehicleDetail),
   },
   {
+    path: 'road-ahead',
+    title: 'Road ahead | TerraVision',
+    loadComponent: () => import('./pages/road-ahead/road-ahead').then((m) => m.RoadAhead),
+  },
+  {
+    path: 'trips',
+    title: 'Plan a trip | TerraVision',
+    loadComponent: () => import('./pages/trip-planner/trip-planner').then((m) => m.TripPlanner),
+  },
+  {
+    path: 'cases',
+    title: 'Cases | TerraVision',
+    loadComponent: () => import('./pages/cases/cases').then((m) => m.Cases),
+  },
+  {
+    path: 'cases/:caseId',
+    title: 'Case | TerraVision',
+    loadComponent: () => import('./pages/cases/cases').then((m) => m.Cases),
+  },
+  {
+    path: 'calibration',
+    title: 'Calibration | TerraVision',
+    loadComponent: () => import('./pages/calibration/calibration').then((m) => m.Calibration),
+  },
+  {
+    path: 'integrations',
+    title: 'Telematics sources | TerraVision',
+    loadComponent: () => import('./pages/integrations/integrations').then((m) => m.Integrations),
+  },
+  {
     path: 'map',
     title: 'Event map | TerraVision',
     loadComponent: () => import('./pages/events-map/events-map').then((m) => m.EventsMap),
