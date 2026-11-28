@@ -1,0 +1,168 @@
+{
+  "rows": 20000,
+  "class_counts": {
+    "none": 9405,
+    "rear_end": 4333,
+    "rollover": 2739,
+    "run_off_road": 2647,
+    "jackknife": 811,
+    "runaway": 65
+  },
+  "incident_type": {
+    "accuracy": 0.7555,
+    "macro_f1": 0.6409012721965582,
+    "baseline_accuracy": 0.47025,
+    "baseline_macro_f1": 0.10661452133990817,
+    "per_class": {
+      "none": {
+        "precision": 0.8896341463414634,
+        "recall": 0.7756512493354598,
+        "f1-score": 0.8287418347060495,
+        "support": 1881.0
+      },
+      "rear_end": {
+        "precision": 0.7485380116959064,
+        "recall": 0.7381776239907728,
+        "f1-score": 0.743321718931475,
+        "support": 867.0
+      },
+      "rollover": {
+        "precision": 0.6138461538461538,
+        "recall": 0.7281021897810219,
+        "f1-score": 0.666110183639399,
+        "support": 548.0
+      },
+      "run_off_road": {
+        "precision": 0.6751700680272109,
+        "recall": 0.7504725897920604,
+        "f1-score": 0.7108325872873769,
+        "support": 529.0
+      },
+      "jackknife": {
+        "precision": 0.5194805194805194,
+        "recall": 0.7407407407407407,
+        "f1-score": 0.6106870229007634,
+        "support": 162.0
+      },
+      "runaway": {
+        "precision": 0.19444444444444445,
+        "recall": 0.5384615384615384,
+        "f1-score": 0.2857142857142857,
+        "support": 13.0
+      }
+    },
+    "labels": [
+      "none",
+      "rear_end",
+      "rollover",
+      "run_off_road",
+      "jackknife",
+      "runaway"
+    ],
+    "confusion_matrix": [
+      [
+        1459,
+        95,
+        169,
+        82,
+        56,
+        20
+      ],
+      [
+        70,
+        640,
+        54,
+        74,
+        26,
+        3
+      ],
+      [
+        70,
+        50,
+        399,
+        23,
+        3,
+        3
+      ],
+      [
+        24,
+        54,
+        25,
+        397,
+        26,
+        3
+      ],
+      [
+        16,
+        14,
+        2,
+        10,
+        120,
+        0
+      ],
+      [
+        1,
+        2,
+        1,
+        2,
+        0,
+        7
+      ]
+    ],
+    "top_features": [
+      {
+        "feature": "friction",
+        "importance": 0.20773321203630396
+      },
+      {
+        "feature": "max_planned_lateral_g",
+        "importance": 0.15911248865180502
+      },
+      {
+        "feature": "lead_brake_hazard",
+        "importance": 0.08926473587872144
+      },
+      {
+        "feature": "brakes_in_curves",
+        "importance": 0.07022570069379058
+      },
+      {
+        "feature": "queue_ahead",
+        "importance": 0.06680573747377322
+      },
+      {
+        "feature": "engine_brake",
+        "importance": 0.045970057609761944
+      },
+      {
+        "feature": "downgrade_length_m",
+        "importance": 0.04235646418215036
+      },
+      {
+        "feature": "steepest_downgrade_pct",
+        "importance": 0.03453988965115673
+      },
+      {
+        "feature": "queue_sight_m",
+        "importance": 0.03064320690895969
+      },
+      {
+        "feature": "rollover_threshold_g",
+        "importance": 0.0237486444658572
+      },
+      {
+        "feature": "speed_mph",
+        "importance": 0.019510892608762737
+      },
+      {
+        "feature": "headway_s",
+        "importance": 0.017679058834884936
+      }
+    ]
+  },
+  "carrier_cost": {
+    "mae_usd": 36719.94942438971,
+    "median_cost_usd": 133046.0,
+    "r2_log": 0.8884168155473045
+  }
+}

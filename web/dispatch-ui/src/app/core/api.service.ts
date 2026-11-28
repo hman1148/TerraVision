@@ -4,6 +4,10 @@ import { Observable } from 'rxjs';
 
 import {
   AlertRecord,
+  CorridorSummary,
+  RenderStatus,
+  ScenarioOverrides,
+  ScenarioResult,
   DispatchNotification,
   AlertStatus,
   FleetVehicleSummary,
@@ -79,6 +83,24 @@ export class ApiService {
 
   markAllNotificationsRead(): Observable<{ marked: number }> {
     return this.http.post<{ marked: number }>(`${this.base}/notifications/read-all`, {});
+  }
+
+  // ---------------------------------------------------------------- 3D scenarios
+
+  vehicleScenario(vehicleId: string, overrides: ScenarioOverrides | null = null): Observable<ScenarioResult> {
+    return this.http.post<ScenarioResult>(`${this.base}/vehicles/${encodeURIComponent(vehicleId)}/scenario`, overrides ?? {});
+  }
+
+  corridors(): Observable<CorridorSummary[]> {
+    return this.http.get<CorridorSummary[]>(`${this.base}/scenarios/corridors`);
+  }
+
+  corridorScenario(corridorId: string, overrides: ScenarioOverrides | null = null): Observable<ScenarioResult> {
+    return this.http.post<ScenarioResult>(`${this.base}/scenarios/predict`, { corridorId, ...(overrides ?? {}) });
+  }
+
+  renderStatus(key: string): Observable<RenderStatus> {
+    return this.http.get<RenderStatus>(`${this.base}/scenarios/renders/${encodeURIComponent(key)}`);
   }
 
   acknowledge(alertId: string, user: string, note: string | null): Observable<AlertRecord> {

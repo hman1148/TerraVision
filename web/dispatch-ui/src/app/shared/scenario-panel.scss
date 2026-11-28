@@ -1,0 +1,311 @@
+:host {
+  display: block;
+}
+
+.state {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.layout {
+  display: grid;
+  grid-template-columns: minmax(0, 7fr) minmax(0, 4fr);
+  gap: 1.5rem;
+  transition: opacity 0.2s;
+}
+
+.layout.busy {
+  opacity: 0.6;
+}
+
+.stage {
+  margin: 0;
+}
+
+video,
+.placeholder,
+:host ::ng-deep .video-skeleton {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: 6px;
+  background: #0d1216;
+}
+
+.placeholder {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 0.5rem;
+  color: #c9d3da;
+  text-align: center;
+  padding: 1rem;
+}
+
+.placeholder .pi {
+  font-size: 2rem;
+  opacity: 0.6;
+}
+
+.placeholder.calm {
+  background: color-mix(in srgb, var(--p-primary-color) 12%, var(--tv-panel));
+  color: var(--tv-text);
+}
+
+:host ::ng-deep .bar {
+  width: min(22rem, 70%);
+  height: 6px;
+}
+
+figcaption {
+  font-size: var(--tv-step--1);
+  margin-top: 0.5rem;
+}
+
+.kicker {
+  margin: 0;
+  color: var(--tv-muted);
+  font-size: var(--tv-step--1);
+}
+
+h3 {
+  font-size: var(--tv-step-2);
+  margin: 0.2rem 0 0.4rem;
+  display: flex;
+  gap: 0.55rem;
+  align-items: center;
+}
+
+.big {
+  margin: 0 0 0.9rem;
+  font-size: var(--tv-step-1);
+}
+
+.big strong {
+  font-size: var(--tv-step-3);
+  color: var(--tv-critical);
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.7rem 1.2rem;
+  margin: 0 0 1rem;
+}
+
+.facts dt {
+  font-size: var(--tv-step--1);
+  color: var(--tv-muted);
+}
+
+.facts dd {
+  margin: 0.1rem 0 0;
+  font-weight: 700;
+  font-size: var(--tv-step-1);
+}
+
+.reason {
+  margin: 0 0 1rem;
+  line-height: 1.5;
+}
+
+.severity {
+  display: flex;
+  height: 8px;
+  border-radius: 4px;
+  overflow: hidden;
+  background: var(--tv-line);
+}
+
+.seg {
+  display: block;
+  min-width: 2px;
+}
+
+.seg.fatal {
+  background: var(--tv-critical);
+}
+
+.seg.injury {
+  background: var(--tv-high);
+}
+
+.seg.pdo {
+  background: var(--tv-low);
+}
+
+.severity-legend {
+  margin: 0.4rem 0 0;
+}
+
+.detail {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1.5rem;
+  margin-top: 1.5rem;
+  padding-top: 1.25rem;
+  border-top: 1px solid var(--tv-line);
+}
+
+h4 {
+  margin: 0 0 0.8rem;
+  font-size: var(--tv-step-0);
+}
+
+.mechs {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.7rem;
+}
+
+.mechs li {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  row-gap: 0.25rem;
+}
+
+.m-label {
+  display: inline-flex;
+  gap: 0.4rem;
+  align-items: center;
+}
+
+.mechs li.top .m-label {
+  font-weight: 700;
+}
+
+.m-bar {
+  grid-column: 1 / -1;
+  height: 5px;
+  border-radius: 3px;
+  background: var(--tv-line);
+  overflow: hidden;
+}
+
+.m-bar > span {
+  display: block;
+  height: 100%;
+  background: var(--tv-muted);
+}
+
+.mechs li.top .m-bar > span {
+  background: var(--tv-critical);
+}
+
+.m-reason {
+  grid-column: 1 / -1;
+  font-size: var(--tv-step--1);
+  line-height: 1.35;
+}
+
+.costs {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.costs th {
+  text-align: left;
+  font-weight: 500;
+  padding: 0.35rem 0;
+}
+
+.costs td {
+  text-align: right;
+  padding: 0.35rem 0 0.35rem 0.75rem;
+  white-space: nowrap;
+}
+
+.costs .range {
+  font-size: var(--tv-step--1);
+}
+
+.costs tr.total th,
+.costs tr.total td {
+  font-weight: 800;
+  border-top: 1px solid var(--tv-line);
+}
+
+.costs tr.societal th,
+.costs tr.societal td {
+  color: var(--tv-muted);
+}
+
+.exposure {
+  margin: 0.9rem 0 0.4rem;
+}
+
+.better {
+  color: var(--p-primary-color);
+  font-weight: 700;
+}
+
+.worse {
+  color: var(--tv-critical);
+  font-weight: 700;
+}
+
+.whatif {
+  display: grid;
+  gap: 0.55rem;
+  align-content: start;
+}
+
+.whatif label {
+  font-size: var(--tv-step--1);
+  color: var(--tv-muted);
+}
+
+.whatif label strong {
+  color: var(--tv-text);
+}
+
+.row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.75rem;
+  align-items: end;
+}
+
+.row > div {
+  display: grid;
+  gap: 0.3rem;
+}
+
+:host ::ng-deep .row .p-select,
+:host ::ng-deep .row .p-inputnumber,
+:host ::ng-deep .row .p-inputnumber input {
+  width: 100%;
+}
+
+.toggle {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: var(--tv-text) !important;
+}
+
+.buttons {
+  display: flex;
+  gap: 0.5rem;
+  margin-top: 0.4rem;
+  flex-wrap: wrap;
+}
+
+.small {
+  font-size: var(--tv-step--1);
+}
+
+:host ::ng-deep .mb {
+  margin-bottom: 0.75rem;
+}
+
+@media (max-width: 1100px) {
+  .layout,
+  .detail {
+    grid-template-columns: 1fr;
+  }
+}

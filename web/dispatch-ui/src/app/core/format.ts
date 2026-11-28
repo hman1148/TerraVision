@@ -106,3 +106,30 @@ export function ago(iso: string | null | undefined, now = Date.now()): string {
   if (s < 86400) return `${Math.round(s / 3600)} h ago`;
   return new Date(iso).toLocaleDateString();
 }
+
+export const INCIDENT_ICON: Record<string, string> = {
+  none: 'pi pi-check-circle',
+  rear_end: 'pi pi-arrow-right-arrow-left',
+  rollover: 'pi pi-replay',
+  run_off_road: 'pi pi-directions-alt',
+  jackknife: 'pi pi-sitemap',
+  runaway: 'pi pi-angle-double-down',
+};
+
+export const usd = (v: number | null | undefined): string =>
+  v == null ? '—' : v >= 1e6 ? `$${(v / 1e6).toFixed(2)}M` : v >= 1e3 ? `$${Math.round(v / 1e3)}k` : `$${Math.round(v)}`;
+
+export function eta(seconds: number): string {
+  if (seconds < 90) return `${Math.round(seconds)} s`;
+  if (seconds < 5400) return `${Math.round(seconds / 60)} min`;
+  return `${(seconds / 3600).toFixed(1)} h`;
+}
+
+export const CARGO_LABEL: Record<string, string> = {
+  dry_van: 'Dry van',
+  reefer: 'Refrigerated',
+  flatbed: 'Flatbed',
+  tanker: 'Tanker',
+  hazmat_tanker: 'Hazmat tanker',
+  empty: 'Empty trailer',
+};

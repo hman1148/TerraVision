@@ -16,3 +16,8 @@ dist/
 node_modules/
 *.tsbuildinfo
 .angular/
+build-core/
+scenario-engine/build*/
+training/scenarios_*.csv
+training/out/*.onnx
+renders/

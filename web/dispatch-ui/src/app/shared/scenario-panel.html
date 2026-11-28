@@ -1,0 +1,171 @@
+@if (store.error()) {
+  <div class="state">
+    <p-message severity="warn">{{ store.error() }}</p-message>
+    <p-button label="Try again" icon="pi pi-refresh" [text]="true" (onClick)="rerun()" />
+  </div>
+} @else if (!result()) {
+  <div class="layout">
+    <p-skeleton styleClass="video-skeleton" />
+    <div><p-skeleton height="2rem" styleClass="mb" /><p-skeleton height="8rem" /></div>
+  </div>
+} @else {
+  @let r = result()!;
+  <div class="layout" [class.busy]="store.loading()">
+    <figure class="stage">
+      @if (store.clipUrl(); as clip) {
+        <video [src]="clip" [poster]="store.posterUrl() ?? ''" autoplay muted loop playsinline controls
+               [attr.aria-label]="'3D simulation: ' + r.mostLikely.label"></video>
+      } @else if (likely()) {
+        <div class="placeholder">
+          <i class="pi pi-box" aria-hidden="true"></i>
+          @if (store.rendering()) {
+            <p>Rendering the 3D scenario…</p>
+            <p-progressbar [value]="(store.render()?.progress ?? 0) * 100 | number: '1.0-0'" [showValue]="false" styleClass="bar" />
+            <p class="muted small">Frames are drawn by the Vulkan renderer on the scenario service.</p>
+          } @else if (store.render()?.status === 'failed') {
+            <p>The 3D render failed: {{ store.render()?.error }}</p>
+          } @else {
+            <p class="muted">No 3D render requested.</p>
+          }
+        </div>
+      } @else {
+        <div class="placeholder calm">
+          <i class="pi pi-check-circle" aria-hidden="true"></i>
+          <p>No incident is likely on this stretch at the current speed and conditions.</p>
+        </div>
+      }
+      <figcaption class="muted">
+        {{ r.corridor.name }}
+        @if (r.corridor.terrainSource === 'synthetic') {
+          <span>(terrain generated for the demo, not surveyed)</span>
+        }
+      </figcaption>
+    </figure>
+
+    <section class="verdict" aria-live="polite">
+      <p class="kicker">{{ store.isWhatIf() ? 'What-if forecast' : 'Forecast for the road ahead' }}</p>
+      <h3><i [class]="icon[r.mostLikely.type]" aria-hidden="true"></i> {{ likely() ? r.mostLikely.label : 'No likely incident' }}</h3>
+      @if (likely()) {
+        <p class="big num"><strong>{{ r.mostLikely.likelihood | percent: '1.0-0' }}</strong> likely</p>
+        <dl class="facts">
+          <div><dt>Where</dt><dd class="num">{{ r.distanceToEventM / 1609.34 | number: '1.1-1' }} mi ahead</dd></div>
+          <div><dt>When</dt><dd class="num">in about {{ eta(r.timeToEventS) }}</dd></div>
+          <div><dt>Speed at impact</dt><dd class="num">{{ mph(r.impactSpeedMps) | number: '1.0-0' }} mph</dd></div>
+          <div><dt>Cost if it happens</dt><dd class="num">{{ usd(r.cost.carrierDirectTotal) }}</dd></div>
+        </dl>
+        <p class="reason">{{ r.mostLikely.reason }}.</p>
+        <div class="severity" aria-label="Injury severity if it happens">
+          @for (s of severityRows(); track s.label) {
+            <span [class]="'seg ' + s.cls" [style.flex-grow]="s.value" [pTooltip]="s.label + ': ' + (s.value | percent: '1.0-0')"></span>
+          }
+        </div>
+        <p class="muted small severity-legend">
+          @for (s of severityRows(); track s.label; let last = $last) {
+            {{ s.label }} {{ s.value | percent: '1.0-0' }}{{ last ? '' : ', ' }}
+          }
+        </p>
+      } @else {
+        <p class="reason">All crash mechanisms stay well inside their physical limits here.</p>
+      }
+    </section>
+  </div>
+
+  <div class="detail">
+    <section aria-labelledby="mechTitle">
+      <h4 id="mechTitle">How it could happen</h4>
+      <ul class="mechs">
+        @for (m of r.mechanisms; track m.type) {
+          <li [class.top]="$first && likely()">
+            <span class="m-label"><i [class]="icon[m.type]" aria-hidden="true"></i> {{ m.label }}</span>
+            <span class="num m-val">{{ m.likelihood | percent: '1.0-0' }}</span>
+            <span class="m-bar" aria-hidden="true"><span [style.width.%]="m.likelihood * 100"></span></span>
+            @if (m.likelihood >= 0.05) {
+              <span class="m-reason muted">{{ m.reason }}</span>
+            }
+          </li>
+        }
+      </ul>
+      <p class="muted small">Physics-based scores (demand against the truck's limits), not probabilities fitted to crash history.</p>
+    </section>
+
+    <section aria-labelledby="costTitle">
+      <h4 id="costTitle">Cost if it happens</h4>
+      @if (r.cost.carrierDirect.length) {
+        <table class="costs">
+          <tbody>
+            @for (c of r.cost.carrierDirect; track c.key) {
+              <tr>
+                <th scope="row">{{ c.label }}
+                  <i class="pi pi-info-circle muted" [pTooltip]="c.basis + '. Source: ' + c.source" tooltipPosition="top" aria-hidden="true"></i>
+                </th>
+                <td class="num">{{ usd(c.expected) }}</td>
+                <td class="num muted range">{{ usd(c.low) }} to {{ usd(c.high) }}</td>
+              </tr>
+            }
+            <tr class="total">
+              <th scope="row">Carrier total</th>
+              <td class="num">{{ usd(r.cost.carrierDirectTotal) }}</td>
+              <td></td>
+            </tr>
+            @if (r.cost.societal; as s) {
+              <tr class="societal">
+                <th scope="row">{{ s.label }}
+                  <i class="pi pi-info-circle muted" [pTooltip]="s.source" tooltipPosition="top" aria-hidden="true"></i>
+                </th>
+                <td class="num">{{ usd(s.expected) }}</td>
+                <td class="num muted range">FMCSA, 2023 $</td>
+              </tr>
+            }
+          </tbody>
+        </table>
+        <p class="exposure">
+          Risk-weighted exposure: <strong class="num">{{ usd(r.cost.expectedCarrierExposure) }}</strong>
+          ({{ r.crashLikelihood | percent: '1.0-0' }} likelihood x carrier total).
+          @if (store.exposureDelta(); as d) {
+            <span [class]="d < 0 ? 'better' : 'worse'">{{ d < 0 ? 'Saves' : 'Adds' }} {{ usd(d < 0 ? -d : d) }} against the current plan.</span>
+          }
+        </p>
+        <p class="muted small">Truck, cargo, recovery and downtime shares are configurable assumptions; hover the icons for sources.</p>
+      } @else {
+        <p class="muted">No incident is likely, so no cost is attached.</p>
+      }
+    </section>
+
+    <section aria-labelledby="whatIfTitle" class="whatif">
+      <h4 id="whatIfTitle">What if…</h4>
+      <label for="wiSpeed">Speed <strong class="num">{{ speedMph() }} mph</strong></label>
+      <p-slider inputId="wiSpeed" [ngModel]="speedMph()" (ngModelChange)="speedMph.set($event)" [min]="15" [max]="80" [step]="1" />
+      <label for="wiHeadway">Following distance <strong class="num">{{ headwayS() | number: '1.1-1' }} s</strong></label>
+      <p-slider inputId="wiHeadway" [ngModel]="headwayS()" (ngModelChange)="headwayS.set($event)" [min]="0.5" [max]="8" [step]="0.1" />
+      <div class="row">
+        <div>
+          <label for="wiSurface">Road surface</label>
+          <p-select inputId="wiSurface" [options]="surfaces" optionLabel="label" optionValue="value"
+                    [ngModel]="surface()" (ngModelChange)="surface.set($event)" appendTo="body" />
+        </div>
+        <div>
+          <label for="wiCargo">Load</label>
+          <p-select inputId="wiCargo" [options]="cargos" optionLabel="label" optionValue="value"
+                    [ngModel]="cargo()" (ngModelChange)="cargo.set($event)" appendTo="body" />
+        </div>
+      </div>
+      <div class="row">
+        <div>
+          <label for="wiValue">Cargo value</label>
+          <p-inputnumber inputId="wiValue" [ngModel]="cargoValue()" (ngModelChange)="cargoValue.set($event ?? 0)"
+                         mode="currency" currency="USD" [maxFractionDigits]="0" [min]="0" [disabled]="cargo() === 'empty'" />
+        </div>
+        <label class="toggle">
+          <p-toggleswitch [ngModel]="engineBrake()" (ngModelChange)="engineBrake.set($event)" />
+          <span>Engine brake on descents</span>
+        </label>
+      </div>
+      <div class="buttons">
+        <p-button label="Run what-if" icon="pi pi-play" [loading]="store.loading()" (onClick)="runWhatIf()" />
+        @if (store.isWhatIf()) {
+          <p-button label="Back to current plan" severity="secondary" [text]="true" (onClick)="reset()" />
+        }
+      </div>
+    </section>
+  </div>
+}

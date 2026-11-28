@@ -11,10 +11,11 @@ import { TimelineModule } from 'primeng/timeline';
 
 import { ApiService } from '../../core/api.service';
 import { BAND_COLOR, EVENT_META, EventMeta, eventMagnitude, featureValue, mph } from '../../core/format';
-import { StoredFrame } from '../../core/models';
+import { ScenarioResult, StoredFrame } from '../../core/models';
 import { DriversList } from '../../shared/drivers-list';
 import { FleetMap } from '../../shared/fleet-map';
 import { FrameViewer } from '../../shared/frame-viewer';
+import { ScenarioPanel } from '../../shared/scenario-panel';
 import { ScorePlate } from '../../shared/score-plate';
 import { AlertsStore } from '../../state/alerts.store';
 import { VehicleDetailStore } from '../../state/vehicle-detail.store';
@@ -37,6 +38,7 @@ import { VehicleDetailStore } from '../../state/vehicle-detail.store';
     DriversList,
     FleetMap,
     FrameViewer,
+    ScenarioPanel,
     ScorePlate,
   ],
   templateUrl: './vehicle-detail.html',
@@ -55,6 +57,16 @@ export class VehicleDetail {
   protected readonly magnitude = eventMagnitude;
   protected readonly mph = mph;
   protected readonly selectedFrame = signal<StoredFrame | null>(null);
+  protected readonly scenarioTarget = computed(() => ({ vehicleId: this.vehicleId() }));
+  protected readonly prediction = signal<{ lat: number; lon: number; label: string; path: { lat: number; lon: number }[] } | null>(null);
+
+  protected onPredicted(r: ScenarioResult): void {
+    this.prediction.set(
+      r.mostLikely.type === 'none' || r.mostLikely.likelihood < 0.02
+        ? null
+        : { lat: r.mostLikely.location.lat, lon: r.mostLikely.location.lon, label: r.mostLikely.label, path: r.path },
+    );
+  }
 
   protected readonly openAlerts = computed(() =>
     this.alerts.entities().filter((a) => a.status === 'Open' && a.alert.vehicleId === this.vehicleId()),

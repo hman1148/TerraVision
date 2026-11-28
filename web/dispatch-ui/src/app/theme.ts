@@ -1,19 +1,22 @@
 import { definePreset } from '@primeuix/themes';
 import Aura from '@primeuix/themes/aura';
 
-/** Highway-sign green: navigation and actions. Never used for risk. */
-const sign = {
-  50: '#ecf8f1',
-  100: '#cfeedd',
-  200: '#a2dcbf',
-  300: '#6cc49b',
-  400: '#3aa877',
-  500: '#1e8a5a',
-  600: '#176f49',
-  700: '#13593c',
-  800: '#104731',
-  900: '#0d3a28',
-  950: '#06211a',
+/**
+ * Aqua blue: navigation, actions and highlights. A deep teal-blue reads calm and dependable on
+ * the top bar; lighter aqua steps carry focus rings and links on dark surfaces. Never used for risk.
+ */
+const aqua = {
+  50: '#ecfbfd',
+  100: '#cff4f9',
+  200: '#a2e7f1',
+  300: '#67d3e6',
+  400: '#2cb8d2',
+  500: '#0f9ab8',
+  600: '#0b7c99',
+  700: '#0c637c',
+  800: '#0f5166',
+  900: '#114456',
+  950: '#062b38',
 };
 
 /** Asphalt slate surfaces, light to dark. */
@@ -33,12 +36,12 @@ const asphalt = {
 };
 
 /**
- * Aura re-tinted for a dispatch console. Risk colours (red, amber) are deliberately NOT the primary,
+ * Aura re-tinted for a dispatch console: aqua blue on asphalt slate. Risk colours (red, amber) are deliberately NOT the primary,
  * so they keep their meaning everywhere they appear.
  */
 export const TerravisionPreset = definePreset(Aura, {
   semantic: {
-    primary: sign,
+    primary: aqua,
     colorScheme: {
       light: { surface: asphalt },
       dark: { surface: asphalt },

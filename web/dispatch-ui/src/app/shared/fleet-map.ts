@@ -44,6 +44,8 @@ export class FleetMap {
   readonly track = input<TrackPoint[]>([]);
   /** Fit the view to the data whenever this value changes (e.g. the selected truck). */
   readonly fitKey = input<string>('');
+  /** Predicted incident from the scenario engine: drawn as a dashed path ending in a warning marker. */
+  readonly prediction = input<{ lat: number; lon: number; label: string; path: { lat: number; lon: number }[] } | null>(null);
   readonly vehicleSelected = output<string>();
 
   private readonly host = viewChild.required<ElementRef<HTMLDivElement>>('host');
@@ -51,6 +53,7 @@ export class FleetMap {
   private readonly vehicleLayer = L.layerGroup();
   private readonly eventLayer = L.layerGroup();
   private readonly trackLayer = L.layerGroup();
+  private readonly predictionLayer = L.layerGroup();
   private fittedFor: string | null = null;
   private readonly destroyRef = inject(DestroyRef);
 
@@ -62,6 +65,7 @@ export class FleetMap {
         attribution: '&copy; OpenStreetMap contributors',
       }).addTo(this.map);
       this.trackLayer.addTo(this.map);
+      this.predictionLayer.addTo(this.map);
       this.eventLayer.addTo(this.map);
       this.vehicleLayer.addTo(this.map);
       const ro = new ResizeObserver(() => this.map?.invalidateSize());
@@ -78,6 +82,7 @@ export class FleetMap {
       this.events();
       this.track();
       this.fitKey();
+      this.prediction();
       untracked(() => this.redraw());
     });
   }
@@ -91,6 +96,25 @@ export class FleetMap {
     if (track.length > 1) {
       L.polyline(track, { color: getComputedStyle(document.documentElement).getPropertyValue('--p-primary-color') || '#1e8a5a', weight: 4, opacity: 0.85 }).addTo(this.trackLayer);
       track.forEach((p) => bounds.extend(p));
+    }
+
+    this.predictionLayer.clearLayers();
+    const pred = this.prediction();
+    if (pred) {
+      if (pred.path.length > 1)
+        L.polyline(pred.path.map((p) => L.latLng(p.lat, p.lon)), { color: '#e5484d', weight: 4, dashArray: '8 8', opacity: 0.9 })
+          .addTo(this.predictionLayer);
+      L.marker(L.latLng(pred.lat, pred.lon), {
+        icon: L.divIcon({
+          className: '',
+          iconSize: [28, 28],
+          iconAnchor: [14, 14],
+          html: '<div style="width:28px;height:28px;border-radius:50%;background:rgba(229,72,77,.25);display:grid;place-items:center"><div style="width:12px;height:12px;border-radius:50%;background:#e5484d;border:2px solid #fff"></div></div>',
+        }),
+        title: 'Predicted ' + pred.label,
+      })
+        .bindTooltip('Predicted: ' + escape(pred.label))
+        .addTo(this.predictionLayer);
     }
 
     this.eventLayer.clearLayers();

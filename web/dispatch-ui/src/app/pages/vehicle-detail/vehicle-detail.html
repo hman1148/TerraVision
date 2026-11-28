@@ -36,6 +36,11 @@
       </dl>
     </header>
 
+    <section class="panel scenario" aria-labelledby="scenarioTitle">
+      <h2 id="scenarioTitle">Predicted incident</h2>
+      <tv-scenario-panel [target]="scenarioTarget()" (predicted)="onPredicted($event)" />
+    </section>
+
     <div class="grid">
       <section class="panel why" aria-labelledby="whyTitle">
         <h2 id="whyTitle">Why this score</h2>
@@ -56,7 +61,7 @@
 
       <section class="panel map" aria-labelledby="routeTitle">
         <h2 id="routeTitle">Route and events</h2>
-        <tv-fleet-map [track]="store.track()" [events]="store.currentEvents()" [fitKey]="vehicleId()" />
+        <tv-fleet-map [track]="store.track()" [events]="store.currentEvents()" [prediction]="prediction()" [fitKey]="vehicleId()" />
       </section>
 
       <section class="panel events" aria-labelledby="eventsTitle">

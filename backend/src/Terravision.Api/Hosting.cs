@@ -92,11 +92,29 @@ public sealed class SignalRFleetNotifier(IHubContext<FleetHub> hub, FleetSummary
 }
 
 /// <summary>Records escalations in the alert book, pushes them to dashboards and logs them.</summary>
-public sealed class DispatchAlertSink(IAlertBook book, IHubContext<FleetHub> hub, ILogger<DispatchAlertSink> log) : IAlertSink
+public sealed class DispatchAlertSink(IAlertBook book, IHubContext<FleetHub> hub, IServiceProvider services,
+                                      ILogger<DispatchAlertSink> log) : IAlertSink
 {
     public async Task PublishAsync(RiskAlert alert, CancellationToken ct)
     {
         var rec = book.Add(alert);
+        // Escalation: ask the scenario engine what is most likely to happen next (in the background;
+        // rendering can take a while on CPU-only nodes).
+        if (!string.IsNullOrWhiteSpace(services.GetService<ScenarioOptions>()?.Endpoint) &&
+            services.GetService<VehicleScenarioService>() is { } scenarios)
+        {
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    await scenarios.NotifyPredictionAsync(alert.VehicleId, CancellationToken.None);
+                }
+                catch (Exception ex)
+                {
+                    log.LogWarning(ex, "Scenario prediction for {VehicleId} failed", alert.VehicleId);
+                }
+            }, CancellationToken.None);
+        }
         log.LogWarning("RISK ESCALATION {VehicleId}: {Previous} -> {Band} (score {Score}); drivers: {Drivers}",
             alert.VehicleId, alert.PreviousBand, alert.Band, alert.Score,
             string.Join(", ", alert.TopDrivers.Select(d => $"{d.Feature}={d.Value:0.##}")));
@@ -150,8 +168,8 @@ public sealed class FrameStore(int perVehicle = 25)
 }
 
 /// <summary>Re-scores the whole fleet periodically so escalations alert even without API reads.</summary>
-public sealed class FleetScoringWorker(RiskService svc, IConfiguration config, ILogger<FleetScoringWorker> log)
-    : BackgroundService
+public sealed class FleetScoringWorker(RiskService svc, IConfiguration config, IServiceProvider services,
+                                       ILogger<FleetScoringWorker> log) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken ct)
     {
@@ -161,7 +179,15 @@ public sealed class FleetScoringWorker(RiskService svc, IConfiguration config, I
         {
             try
             {
-                await svc.AssessFleetAsync(int.MaxValue, ct);
+                var fleet = await svc.AssessFleetAsync(int.MaxValue, ct);
+                // High-risk trucks: keep asking the scenario engine about the road ahead (deduplicated
+                // per truck inside the service), so a prediction fires as a truck approaches a hazard.
+                if (!string.IsNullOrWhiteSpace(services.GetService<ScenarioOptions>()?.Endpoint) &&
+                    services.GetService<VehicleScenarioService>() is { } scenarios)
+                {
+                    foreach (var a in fleet.Where(a => a.Band >= RiskBand.High && !a.InsufficientData))
+                        await scenarios.NotifyPredictionAsync(a.VehicleId, ct);
+                }
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {

@@ -76,6 +76,18 @@ if (!string.IsNullOrWhiteSpace(visionEndpoint))
 builder.Services.AddSingleton<IVisionAnalyzer, DisabledVisionAnalyzer>();
 #endif
 
+var scenarioOptions = config.GetSection("Terravision:Scenario").Get<ScenarioOptions>() ?? new ScenarioOptions();
+var scenariosEnabled = !string.IsNullOrWhiteSpace(scenarioOptions.Endpoint);
+// Always registered (endpoints check `scenariosEnabled`), so handler parameters bind as services.
+builder.Services.AddSingleton(scenarioOptions);
+builder.Services.AddSingleton(sp => new ScenarioClient(new HttpClient
+{
+    BaseAddress = new Uri(scenariosEnabled ? scenarioOptions.Endpoint : "http://scenario-service.disabled"),
+    Timeout = TimeSpan.FromSeconds(30),
+}));
+builder.Services.AddSingleton<CorridorMatcher>();
+builder.Services.AddSingleton<VehicleScenarioService>();
+
 var app = builder.Build();
 if (uiOrigins.Length > 0) app.UseCors();
 
@@ -87,7 +99,7 @@ var api = app.MapGroup("/api/v1");
 var hub = app.Services.GetRequiredService<IHubContext<FleetHub>>();
 var webJson = new JsonSerializerOptions(JsonSerializerDefaults.Web);
 
-app.MapGet("/health", (IVisionAnalyzer vision) => Results.Ok(new { status = "ok", vision = vision.IsEnabled }));
+app.MapGet("/health", (IVisionAnalyzer vision) => Results.Ok(new { status = "ok", vision = vision.IsEnabled, scenarios = scenariosEnabled }));
 app.MapHub<FleetHub>("/hubs/fleet");
 
 // ---------------------------------------------------------------- ingestion
@@ -239,6 +251,8 @@ api.MapPost("/notifications/read-all", async (INotificationBook book, Cancellati
     await hub.Clients.All.SendAsync(FleetHubEvents.NotificationsRead, Array.Empty<string>(), ct);
     return Results.Ok(new { marked = count });
 });
+
+api.MapScenarioEndpoints(scenariosEnabled);
 
 app.MapFallbackToFile("index.html");
 app.Run();

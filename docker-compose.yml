@@ -58,12 +58,29 @@ services:
               count: 1
               capabilities: [gpu]
 
+  scenario:
+    build:
+      context: .
+      dockerfile: scenario-engine/Dockerfile
+    volumes:
+      - scenario-renders:/renders
+    ports:
+      - "8090:8090"
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+
   api:
     build:
       context: .
       dockerfile: backend/Dockerfile
     environment:
       Terravision__Vision__Endpoint: http://vision:50051
+      Terravision__Scenario__Endpoint: http://scenario:8090
       Terravision__Kafka__BootstrapServers: kafka:9092
       Terravision__Kafka__Topic: terravision.notifications
       Terravision__Risk__ScoringIntervalSeconds: "60"
@@ -74,3 +91,8 @@ services:
         condition: service_started
       kafka-init:
         condition: service_completed_successfully
+      scenario:
+        condition: service_started
+
+volumes:
+  scenario-renders:

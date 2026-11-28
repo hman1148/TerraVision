@@ -18,6 +18,11 @@ export const routes: Routes = [
     loadComponent: () => import('./pages/events-map/events-map').then((m) => m.EventsMap),
   },
   {
+    path: 'scenarios',
+    title: 'Scenarios | TerraVision',
+    loadComponent: () => import('./pages/scenarios/scenarios').then((m) => m.Scenarios),
+  },
+  {
     path: 'alerts',
     title: 'Alerts | TerraVision',
     loadComponent: () => import('./pages/alerts/alerts').then((m) => m.Alerts),

@@ -9,6 +9,8 @@ acceleration, heading, posted limits) fused with **computer vision** on road-fac
 | `vision-service/` | C++17, CUDA, TensorRT, OpenCV, gRPC | YOLO object detection, ego-lane logic, per-vehicle tracking, monocular distance + TTC |
 | `backend/` | .NET 8, ASP.NET Core minimal APIs | Telematics ingestion, safety-event detection, rolling features, explainable risk model, alerts, REST API |
 | `web/dispatch-ui/` | Angular 22 (zoneless), NgRx SignalStore, PrimeNG 22, Leaflet, SignalR | Dispatcher UI: fleet board, truck detail, event map, dashcam viewer, alerts, notification inbox |
+| `scenario-engine/` | C++17, Vulkan (headless), GLSL, cpp-httplib, GDAL | Predicts the most likely crash ahead and how it unfolds; costs it; renders it in 3D |
+| `training/` | Python, scikit-learn | Synthetic labelled scenarios and a training/evaluation script |
 | `proto/` | Protocol Buffers | The single contract both sides are generated from |
 | `schemas/` | JSON Schema | Kafka message contracts (`dispatch.notification` v1) |
 
@@ -104,6 +106,104 @@ python3 tools/simulate_fleet.py --api http://localhost:5080 --trucks 6 --minutes
 For a CPU-only host, set `VISION_DOCKERFILE=Dockerfile.cpu MODEL_FILE=yolo.onnx` and remove the
 `deploy:` GPU reservation from `docker-compose.yml`.
 
+## 3D crash scenarios (`scenario-engine`)
+
+For a truck on a modeled road stretch ("corridor"), the scenario engine answers four questions:
+- **Where** is a crash most likely?
+- **How** would it unfold?
+- **How likely** is it?
+- **What would it cost?**
+
+The Vulkan renderer turns the answer into a short 3D clip for the dispatcher.
+
+**Physics.** Five mechanisms are evaluated along the road ahead, each as demand against capacity:
+
+| Mechanism | Demand | Capacity |
+|---|---|---|
+| Rollover | lateral acceleration in a curve (with trailer amplification) | static rollover threshold (≈0.35 g loaded van, 0.33 g tanker, 0.55 g empty) |
+| Run-off-road | lateral acceleration | tyre-road friction (dry 0.75, wet 0.5, snow 0.25, ice 0.10) |
+| Jackknife | braking while cornering on low friction | friction, worse with a light trailer |
+| Runaway | brake temperature on long downgrades (heat in vs convective cooling) | fade from ~300 °C |
+| Rear-end | stopping distance (reaction + air-brake lag + braking on the grade) | distance at which a queue or braking vehicle becomes visible (sight, fog, night) |
+
+The ratio maps to a 0–1 likelihood. The most likely mechanism is simulated frame by frame: the
+truck's path, roll and trailer articulation, plus any struck vehicles. **These likelihoods are
+physics-based scores, not probabilities fitted to crash history**, and every screen says so.
+Braking is calibrated to published stopping distances, and rollover thresholds to UMTRI-type
+figures. Tests in `tests/test_physics.cpp` pin both.
+
+**Cost** (`cost.cpp`):
+- **Carrier direct costs if the crash happens:** truck damage, cargo loss (reefer spoilage), fuel or hazmat cleanup, recovery and downtime. Every line carries its basis and source; fleet-specific shares are marked as configurable assumptions.
+- **Severity-weighted societal cost** from FMCSA's 2023-dollar figures: $49,398 non-injury, $326,810 injury, $15,230,414 fatal. These are comprehensive societal costs, not out-of-pocket.
+- **Risk-weighted exposure:** likelihood × carrier total.
+
+**Rendering** (`src/render`). Headless Vulkan: no window, so it runs on servers and in CI.
+- **Device:** uses the GPU when present, otherwise falls back to Mesa lavapipe on the CPU.
+- **Lighting:** a 2048² sun shadow map with PCF, filmic tone mapping, sky with sun and clouds, sun-tinted aerial haze, fog, wet and night looks.
+- **Procedural materials:** asphalt grain and wheel-path polish, puddles, terrain variation with rock strata, building windows with sky reflections, water.
+- **Geometry and output:** detailed tractor-trailers (van, reefer, flatbed, tanker, hazmat), guardrails, bridges, cities and trees. Output is 2× supersampled, three camera shots per clip with line-of-sight solving, H.264 via ffmpeg.
+- **Speed:** a 10 s 960×540 clip takes about 3 minutes on lavapipe and seconds on a GPU.
+
+**Terrain.** The seven showcase corridors use generated terrain shaped around exact road alignments.
+The UI labels it "generated for the demo, not surveyed". `loadGeoTiffTerrain` (USGS 3DEP GeoTIFF via
+GDAL) and `loadOsmBuildings` (OpenStreetMap GeoJSON) load real data for real corridors. Photoreal
+imagery, such as Google Photorealistic 3D Tiles, would need a Maps Platform key and its terms.
+
+```bash
+cmake -S scenario-engine -B scenario-engine/build && cmake --build scenario-engine/build -j
+./scenario-engine/build/tv_scenario_tests
+./scenario-engine/build/tv-scenario predict all                       # JSON predictions
+./scenario-engine/build/tv-scenario showcase --out renders            # 3D clips for every corridor
+./scenario-engine/build/tv-scenario-server --listen 0.0.0.0:8090 --renders renders --prerender
+```
+
+| Showcase corridor | Predicted | Why |
+|---|---|---|
+| Mountain pass downgrade | Runaway at the bottom curve | 7 km at 6% without engine brake: brakes ≈550 °C. With the engine brake: 3% |
+| Icy bridge curve (night) | Run-off-road | 380 m curve at 52 mph needs 0.13 g; ice gives 0.08 g |
+| Interchange ramp, hazmat tanker | Rollover | 60 m loop at 37 mph needs 0.49 g; tanker tips at 0.33 g. At 25 mph: 5% |
+| Downtown signal queue in rain | Rear-end into stopped cars | queue visible 75 m ahead; distracted stop needs 114 m |
+| Two-lane hill crest in fog | Rear-end | stopped equipment visible at 70 m; needs 129 m |
+| Interstate work zone in rain | Rear-end | 1.0 s gap at 65 mph; the car ahead stops 144 m shorter |
+| Snowy downhill curve, empty trailer | Jackknife | braking in a 260 m curve on snow with a light trailer |
+
+### Training examples (`training/`)
+
+```bash
+./scenario-engine/build/tv-scenario dataset --n 20000 --seed 7 --out training/scenarios_20k.csv
+python training/train_scenario_model.py training/scenarios_20k.csv --out training/out
+```
+
+**Dataset.** Each row is a random road stretch, weather, truck, load and driver. Labels come from a
+*perturbed* world, so they're noisy by design: friction, reaction time, speed and sight distance are
+randomized, and traffic events are drawn. The data is risk-enriched (about half the trips end in an
+incident) so every class has examples.
+
+**Results on 20,000 rows** (held-out 20%):
+- **Incident type:** accuracy 0.755 against a 0.470 majority baseline; macro-F1 0.64 against 0.11.
+- **Weak class:** runaways are rare and weakly learned.
+- **Most informative features:** friction, planned lateral g, hard-braking hazards, braking in curves, queues ahead, engine-brake use.
+
+The full report is in `training/out/REPORT.md`. Retrain on real labelled incidents before using any rates.
+
+### Live demo
+
+```bash
+# terminals: tv-scenario-server, the API (Terravision__Scenario__Endpoint=http://localhost:8090), npm start
+python3 tools/demo_live.py --api http://localhost:5080 --speed 4
+```
+
+**Setup.** Seven trucks drive the seven corridors on their real road geometry, so the API
+map-matches them. Each has its own load profile and driving style, with 30 minutes of history
+backfilled.
+
+**What happens:**
+- **Escalation:** risky trucks escalate to Critical.
+- **Prediction:** the backend asks the scenario engine about the road ahead, using the truck's live speed, dashcam following distance, hours driving, load and road conditions.
+- **Notification:** a "predicted incident" notification lands in the inbox, with a link to the truck.
+- **On the truck page:** the 3D clip, the cost breakdown and what-if controls (speed, following distance, surface, load, engine brake), with the saving shown against the current plan.
+- **Scripted messages:** black ice, brake temperature and hours-of-service notifications arrive like Kafka messages. Pass `--kafka` to send them through the broker.
+
 ## Dispatcher UI (`web/dispatch-ui`)
 
 ```bash
@@ -120,6 +220,8 @@ npx ng build --define "PRIMEUI_LICENSE='your-key'"   # production build
 | **Map** (`/map`) | Where is it happening? Trucks coloured by band, events by type, filters by type and time window. |
 | **Dashcam frame** (dialog, or `/frames/:id`) | What did the camera see? YOLO boxes over the frame (lead vehicle amber, pedestrian/cyclist in lane red), with TTC, following distance, gap and speed beside it. |
 | **Alerts** (`/alerts`) | Escalations into High/Critical, acknowledged with a name and a note. |
+| **Predicted incident** (truck page) | What is most likely to happen next and what it would cost: 3D clip, ranked mechanisms, cost lines with sources, what-ifs. |
+| **Scenarios** (`/scenarios`) | The showcase corridors with their predicted crashes in 3D, for demos, training and what-ifs. |
 | **Notifications** (inbox in the top bar) | Messages published to Kafka by other services (weather, HOS, road closures). Critical ones also toast. |
 
 State lives in NgRx SignalStores: `FleetStore`, `AlertsStore`, `EventsStore` and `NotificationsStore` are app-wide and
@@ -223,6 +325,11 @@ python3 tools/send_notification.py --title "Ice on I-80 near Evanston" --severit
 | UI against the live API in headless Chrome: all screens, frame overlay with real YOLO11n detections, acknowledge flow, notification inbox, day/night | ✅ no console errors |
 | Notifications via REST: accept, duplicate ignored, unsafe link rejected, SignalR push | ✅ |
 | Kafka consumer against a real broker | ⚠️ not run: no Kafka broker or NuGet here; it shares its handler with the tested REST path |
+| Scenario engine tests: physics vs published braking/rollover figures, each corridor's predicted incident, trajectories (rollover ends on its side, rear-end shoves the car, no pass-through), costs, dataset | ✅ 17 pass |
+| Vulkan renderer on Mesa lavapipe: all 7 corridors to MP4, shadows and procedural materials | ✅ (no GPU here: GPU path not exercised) |
+| Scenario server, API proxy, map matching, auto-prediction notifications, UI panel and library against the live demo | ✅ no console errors |
+| Model training on 20k synthetic rows | ✅ accuracy 0.755 vs 0.470 baseline |
+| ONNX export of the trained classifier | ⚠️ skl2onnx could not convert this model type here |
 | Docker images | ⚠️ not built |
 
 ## Next steps
