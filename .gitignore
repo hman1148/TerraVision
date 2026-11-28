@@ -1,0 +1,13 @@
+bin/
+obj/
+build/
+*.user
+.vs/
+.vscode/
+models/*
+!models/README.md
+*.engine
+*.plan
+*.onnx
+*.pt
+__pycache__/

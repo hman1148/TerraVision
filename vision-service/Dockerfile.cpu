@@ -1,0 +1,39 @@
+# CPU-only image (OpenCV DNN + ONNX model) for local development and CI.
+# Build:  docker build -f vision-service/Dockerfile.cpu -t terravision-vision:cpu .
+#
+# Ubuntu's packaged OpenCV (4.6) cannot execute YOLOv8/YOLO11 graphs in its DNN module, so this
+# image builds a minimal OpenCV 4.10 (core, imgproc, imgcodecs, dnn) from source.
+FROM ubuntu:24.04 AS opencv
+ARG OPENCV_VERSION=4.10.0
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+      ca-certificates curl cmake g++ make pkg-config libjpeg-dev libpng-dev \
+    && rm -rf /var/lib/apt/lists/*
+RUN curl -fsSL https://github.com/opencv/opencv/archive/refs/tags/${OPENCV_VERSION}.tar.gz | tar xz -C /tmp \
+ && cmake -S /tmp/opencv-${OPENCV_VERSION} -B /tmp/cvbuild -DCMAKE_BUILD_TYPE=Release \
+      -DCMAKE_INSTALL_PREFIX=/opt/opencv -DBUILD_LIST=core,imgproc,imgcodecs,dnn \
+      -DBUILD_TESTS=OFF -DBUILD_PERF_TESTS=OFF -DBUILD_EXAMPLES=OFF -DBUILD_opencv_apps=OFF \
+      -DWITH_CUDA=OFF -DWITH_OPENCL=OFF -DWITH_FFMPEG=OFF -DWITH_GTK=OFF -DWITH_IPP=OFF -DBUILD_PROTOBUF=ON \
+ && cmake --build /tmp/cvbuild -j"$(nproc)" && cmake --install /tmp/cvbuild && rm -rf /tmp/opencv-* /tmp/cvbuild
+
+FROM ubuntu:24.04 AS build
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+      cmake g++ make pkg-config libjpeg-dev libpng-dev libprotobuf-dev protobuf-compiler \
+      libgrpc++-dev protobuf-compiler-grpc libgtest-dev \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=opencv /opt/opencv /opt/opencv
+WORKDIR /src
+COPY proto proto
+COPY vision-service vision-service
+RUN cmake -S vision-service -B build -DCMAKE_BUILD_TYPE=Release -DTV_WITH_CUDA=OFF -DOpenCV_DIR=/opt/opencv/lib/cmake/opencv4 \
+ && cmake --build build -j"$(nproc)" \
+ && LD_LIBRARY_PATH=/opt/opencv/lib ./build/tv_vision_tests
+
+FROM ubuntu:24.04
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+      libjpeg-turbo8 libpng16-16t64 libgrpc++1.51t64 libprotobuf32t64 \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=opencv /opt/opencv/lib /opt/opencv/lib
+COPY --from=build /src/build/terravision-vision /usr/local/bin/terravision-vision
+ENV LD_LIBRARY_PATH=/opt/opencv/lib TV_LISTEN=0.0.0.0:50051 TV_MODEL=/models/yolo.onnx
+EXPOSE 50051
+ENTRYPOINT ["/usr/local/bin/terravision-vision"]

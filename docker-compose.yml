@@ -1,0 +1,35 @@
+# Local stack. GPU host:   docker compose up --build
+#             CPU only:   VISION_DOCKERFILE=Dockerfile.cpu MODEL_FILE=yolo.onnx docker compose up --build
+# Put the model in ./models (yolo.engine built with trtexec on this GPU, or yolo.onnx for CPU).
+services:
+  vision:
+    build:
+      context: .
+      dockerfile: vision-service/${VISION_DOCKERFILE:-Dockerfile}
+    environment:
+      TV_MODEL: /models/${MODEL_FILE:-yolo.engine}
+      TV_POOL: "2"
+      TV_CONF: "0.25"
+    volumes:
+      - ./models:/models:ro
+    ports:
+      - "50051:50051"
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+
+  api:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    environment:
+      Terravision__Vision__Endpoint: http://vision:50051
+      Terravision__Risk__ScoringIntervalSeconds: "60"
+    ports:
+      - "5080:8080"
+    depends_on:
+      - vision

@@ -1,0 +1,57 @@
+﻿
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+VisualStudioVersion = 17.0.31903.59
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "src", "src", "{9CD37F4B-53EA-41A2-8BEE-4F4728D818F6}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Terravision.Domain", "src\Terravision.Domain\Terravision.Domain.csproj", "{A30F8582-0920-4710-BCF1-3B2390D67627}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Terravision.Application", "src\Terravision.Application\Terravision.Application.csproj", "{F24A969B-FD70-429E-ACC5-B1771E54B0C9}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Terravision.Infrastructure.Vision", "src\Terravision.Infrastructure.Vision\Terravision.Infrastructure.Vision.csproj", "{726725ED-96A6-4061-9E84-042829766C1D}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Terravision.Api", "src\Terravision.Api\Terravision.Api.csproj", "{5DF33135-D248-4D47-9D28-76A21F3197FC}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "tests", "tests", "{AA480CBC-4C4D-4C27-8720-8A17F8FF3E51}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Terravision.Tests", "tests\Terravision.Tests\Terravision.Tests.csproj", "{0F51A1A5-E970-484F-BFC1-74BB19A26404}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|Any CPU = Debug|Any CPU
+		Release|Any CPU = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(SolutionProperties) = preSolution
+		HideSolutionNode = FALSE
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{A30F8582-0920-4710-BCF1-3B2390D67627}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{A30F8582-0920-4710-BCF1-3B2390D67627}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{A30F8582-0920-4710-BCF1-3B2390D67627}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{A30F8582-0920-4710-BCF1-3B2390D67627}.Release|Any CPU.Build.0 = Release|Any CPU
+		{F24A969B-FD70-429E-ACC5-B1771E54B0C9}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{F24A969B-FD70-429E-ACC5-B1771E54B0C9}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{F24A969B-FD70-429E-ACC5-B1771E54B0C9}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{F24A969B-FD70-429E-ACC5-B1771E54B0C9}.Release|Any CPU.Build.0 = Release|Any CPU
+		{726725ED-96A6-4061-9E84-042829766C1D}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{726725ED-96A6-4061-9E84-042829766C1D}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{726725ED-96A6-4061-9E84-042829766C1D}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{726725ED-96A6-4061-9E84-042829766C1D}.Release|Any CPU.Build.0 = Release|Any CPU
+		{5DF33135-D248-4D47-9D28-76A21F3197FC}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{5DF33135-D248-4D47-9D28-76A21F3197FC}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{5DF33135-D248-4D47-9D28-76A21F3197FC}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{5DF33135-D248-4D47-9D28-76A21F3197FC}.Release|Any CPU.Build.0 = Release|Any CPU
+		{0F51A1A5-E970-484F-BFC1-74BB19A26404}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{0F51A1A5-E970-484F-BFC1-74BB19A26404}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{0F51A1A5-E970-484F-BFC1-74BB19A26404}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{0F51A1A5-E970-484F-BFC1-74BB19A26404}.Release|Any CPU.Build.0 = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(NestedProjects) = preSolution
+		{A30F8582-0920-4710-BCF1-3B2390D67627} = {9CD37F4B-53EA-41A2-8BEE-4F4728D818F6}
+		{F24A969B-FD70-429E-ACC5-B1771E54B0C9} = {9CD37F4B-53EA-41A2-8BEE-4F4728D818F6}
+		{726725ED-96A6-4061-9E84-042829766C1D} = {9CD37F4B-53EA-41A2-8BEE-4F4728D818F6}
+		{5DF33135-D248-4D47-9D28-76A21F3197FC} = {9CD37F4B-53EA-41A2-8BEE-4F4728D818F6}
+		{0F51A1A5-E970-484F-BFC1-74BB19A26404} = {AA480CBC-4C4D-4C27-8720-8A17F8FF3E51}
+	EndGlobalSection
+EndGlobal

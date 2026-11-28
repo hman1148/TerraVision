@@ -1,0 +1,144 @@
+using Terravision.Application.Detection;
+using Terravision.Application.Features;
+using Terravision.Application.Models;
+using Terravision.Application.State;
+using Terravision.Domain;
+
+namespace Terravision.Application;
+
+public sealed record IngestResult(int Accepted, int Rejected, IReadOnlyList<SafetyEvent> Events);
+
+/// <summary>
+/// Use cases: ingest telematics and vision observations, detect events, score risk, and raise an
+/// alert when a vehicle escalates into High or Critical.
+/// </summary>
+public sealed class RiskService(
+    IVehicleStateStore store,
+    SafetyEventDetector detector,
+    FeatureBuilder features,
+    IRiskModel model,
+    IAlertSink alerts,
+    RiskOptions options,
+    TimeProvider clock)
+{
+    /// <summary>Score span in log-odds that maps onto 0–100 above the clean-driver baseline.</summary>
+    public const double ScoreSpanLogOdds = 5.0;
+
+    public IngestResult IngestTelemetry(IEnumerable<TelemetryPoint> batch)
+    {
+        int accepted = 0, rejected = 0;
+        var events = new List<SafetyEvent>();
+        foreach (var group in batch.GroupBy(p => p.VehicleId))
+        {
+            var state = store.GetOrAdd(group.Key);
+            lock (state.Gate)
+            {
+                foreach (var p in group.OrderBy(p => p.Timestamp))
+                {
+                    // Detection needs ordered samples; late or duplicate points are rejected
+                    // rather than silently corrupting derived acceleration.
+                    if (!IsValid(p) || (state.Points.Count > 0 && p.Timestamp <= state.Points[^1].Timestamp))
+                    {
+                        rejected++;
+                        continue;
+                    }
+                    state.Points.Add(p);
+                    var found = detector.Process(p, state.Detector).ToList();
+                    state.Events.AddRange(found);
+                    events.AddRange(found);
+                    accepted++;
+                }
+                state.Prune(Cutoff(state));
+            }
+        }
+        return new IngestResult(accepted, rejected, events);
+    }
+
+    public IReadOnlyList<SafetyEvent> IngestVision(VisionObservation obs)
+    {
+        var state = store.GetOrAdd(obs.VehicleId);
+        lock (state.Gate)
+        {
+            state.Vision.Add(obs);
+            if (state.Vision.Count > 1 && state.Vision[^2].Timestamp > obs.Timestamp)
+                state.Vision.Sort((a, b) => a.Timestamp.CompareTo(b.Timestamp));
+            var found = detector.Process(obs, state.Detector).ToList();
+            state.Events.AddRange(found);
+            state.Prune(Cutoff(state));
+            return found;
+        }
+    }
+
+    public async Task<RiskAssessment?> AssessAsync(string vehicleId, CancellationToken ct = default)
+    {
+        var state = store.Find(vehicleId);
+        if (state is null) return null;
+
+        RiskAssessment assessment;
+        RiskBand? previous;
+        lock (state.Gate)
+        {
+            var asOf = state.Points.Count > 0 ? Max(state.Points[^1].Timestamp, LastVision(state)) : clock.GetUtcNow();
+            var f = features.Build(vehicleId, asOf, state.Points, state.Vision, state.Events);
+            var output = model.Predict(f);
+            var score = (int)Math.Round(Math.Clamp((output.LogOdds - model.BaselineLogOdds) / ScoreSpanLogOdds, 0, 1) * 100);
+            assessment = new RiskAssessment(vehicleId, asOf, output.Probability, score, BandFor(score),
+                output.Drivers, f, model.Version, f.InsufficientExposure);
+            previous = state.LastAssessment?.Band;
+            state.LastAssessment = assessment;
+        }
+
+        if (!assessment.InsufficientData && assessment.Band >= RiskBand.High && assessment.Band > (previous ?? RiskBand.Low))
+        {
+            await alerts.PublishAsync(new RiskAlert(vehicleId, clock.GetUtcNow(), previous ?? RiskBand.Low,
+                assessment.Band, assessment.Score, assessment.Drivers.Take(3).ToList()), ct);
+        }
+        return assessment;
+    }
+
+    public async Task<IReadOnlyList<RiskAssessment>> AssessFleetAsync(int top, CancellationToken ct = default)
+    {
+        var results = new List<RiskAssessment>();
+        foreach (var s in store.All())
+        {
+            ct.ThrowIfCancellationRequested();
+            if (await AssessAsync(s.VehicleId, ct) is { } a) results.Add(a);
+        }
+        return results.OrderByDescending(a => a.Score).ThenBy(a => a.VehicleId).Take(top).ToList();
+    }
+
+    public IReadOnlyList<SafetyEvent> Events(string vehicleId, DateTimeOffset? since = null)
+    {
+        var state = store.Find(vehicleId);
+        if (state is null) return Array.Empty<SafetyEvent>();
+        lock (state.Gate)
+            return state.Events.Where(e => since is null || e.Timestamp >= since).OrderByDescending(e => e.Timestamp).ToList();
+    }
+
+    public static RiskBand BandFor(int score) => score switch
+    {
+        < 25 => RiskBand.Low,
+        < 50 => RiskBand.Moderate,
+        < 75 => RiskBand.High,
+        _ => RiskBand.Critical,
+    };
+
+    // Relative to the vehicle's newest data, not the wall clock, so historical replays and
+    // backfills keep their window.
+    private DateTimeOffset Cutoff(VehicleState s)
+    {
+        var newest = Max(s.Points.Count > 0 ? s.Points[^1].Timestamp : DateTimeOffset.MinValue, LastVision(s));
+        return newest == DateTimeOffset.MinValue ? newest : newest.AddHours(-options.RetentionHours);
+    }
+
+    private static DateTimeOffset LastVision(VehicleState s) =>
+        s.Vision.Count > 0 ? s.Vision[^1].Timestamp : DateTimeOffset.MinValue;
+
+    private static DateTimeOffset Max(DateTimeOffset a, DateTimeOffset b) => a > b ? a : b;
+
+    private static bool IsValid(TelemetryPoint p) =>
+        !string.IsNullOrWhiteSpace(p.VehicleId)
+        && p.SpeedMps is >= 0 and < 70          // < ~155 mph: anything above is a sensor fault
+        && p.Latitude is >= -90 and <= 90
+        && p.Longitude is >= -180 and <= 180;
+}

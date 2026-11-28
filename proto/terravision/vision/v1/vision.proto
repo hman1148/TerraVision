@@ -1,0 +1,94 @@
+syntax = "proto3";
+
+// Contract between the .NET backend (client) and the C++/CUDA vision service (server).
+// The vision service is stateless across vehicles but keeps short-lived per-vehicle
+// tracker state, keyed by vehicle_id, so time-to-collision can be estimated from
+// consecutive frames. Prefer AnalyzeStream for dashcam video; AnalyzeFrame for snapshots.
+package terravision.vision.v1;
+
+option csharp_namespace = "Terravision.Vision.V1";
+
+service VisionService {
+  // Single frame (e.g. a Samsara dashcam snapshot attached to a harsh event).
+  rpc AnalyzeFrame(FrameRequest) returns (FrameAnalysis);
+
+  // Ordered frames from one or more vehicles. Responses come back in request order.
+  rpc AnalyzeStream(stream FrameRequest) returns (stream FrameAnalysis);
+
+  rpc Health(HealthRequest) returns (HealthResponse);
+}
+
+message FrameRequest {
+  string vehicle_id = 1;
+  int64 captured_at_unix_ms = 2;
+  bytes image = 3;                 // JPEG or PNG, road-facing camera
+  double vehicle_speed_mps = 4;    // from telematics at capture time; 0 if unknown
+  CameraModel camera = 5;          // optional; service falls back to defaults
+  uint64 sequence = 6;             // monotonically increasing per vehicle
+}
+
+message CameraModel {
+  double focal_length_px = 1;      // horizontal focal length in pixels at native resolution
+  double mount_height_m = 2;
+  double horizon_y_frac = 3;       // horizon row as a fraction of image height (0..1)
+}
+
+message BoundingBox {
+  float x1 = 1;
+  float y1 = 2;
+  float x2 = 3;
+  float y2 = 4;                    // pixels in the original image
+}
+
+enum ObjectClass {
+  OBJECT_CLASS_UNSPECIFIED = 0;
+  OBJECT_CLASS_CAR = 1;
+  OBJECT_CLASS_TRUCK = 2;
+  OBJECT_CLASS_BUS = 3;
+  OBJECT_CLASS_MOTORCYCLE = 4;
+  OBJECT_CLASS_BICYCLE = 5;
+  OBJECT_CLASS_PERSON = 6;
+  OBJECT_CLASS_TRAFFIC_LIGHT = 7;
+  OBJECT_CLASS_STOP_SIGN = 8;
+  OBJECT_CLASS_DEBRIS = 9;         // custom-trained class
+  OBJECT_CLASS_ANIMAL = 10;
+}
+
+message Detection {
+  ObjectClass object_class = 1;
+  float confidence = 2;
+  BoundingBox box = 3;
+  int32 track_id = 4;              // -1 if untracked
+  bool in_ego_lane = 5;
+}
+
+message LeadVehicle {
+  bool present = 1;
+  int32 track_id = 2;
+  double distance_m = 3;           // monocular estimate; treat as approximate
+  double closing_speed_mps = 4;    // positive = gap shrinking
+  double ttc_s = 5;                // time to collision; 0 when not closing or unknown
+  double headway_s = 6;            // distance / ego speed; 0 when ego speed unknown
+  float confidence = 7;
+}
+
+message FrameAnalysis {
+  string vehicle_id = 1;
+  int64 captured_at_unix_ms = 2;
+  uint64 sequence = 3;
+  repeated Detection detections = 4;
+  LeadVehicle lead_vehicle = 5;
+  bool vulnerable_road_user_in_path = 6;   // person / bicycle / motorcycle in ego lane
+  float inference_ms = 7;
+  string model_version = 8;
+  string error = 9;                         // non-empty when the frame could not be processed
+}
+
+message HealthRequest {}
+
+message HealthResponse {
+  bool ready = 1;
+  string backend = 2;              // "tensorrt" | "opencv-dnn-cuda" | "opencv-dnn-cpu"
+  string model_version = 3;
+  string device = 4;
+}
