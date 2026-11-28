@@ -417,7 +417,7 @@ public sealed class RoadAheadService(
             ["producer"] = "road-ahead",
             ["payload"] = new JsonObject
             {
-                ["title"] = $"{vehicleId}: {MechanismLabel(mech)} risk in {Eta(etaS)} on {hz["segment"]!["name"]!.GetValue<string>()}",
+                ["title"] = $"{vehicleId}: {MechanismLabel(mech)} risk {(etaS < 5 ? "now" : "in " + Eta(etaS))} on {hz["segment"]!["name"]!.GetValue<string>()}",
                 ["body"] = $"{headline} {lik * 100:0}% likely ({hz["calibrated"]!["status"]!.GetValue<string>()}). " +
                            (firstAction is null ? "" : $"Recommended: {firstAction} ") + $"Carrier cost if it happens: ${cost:N0}.",
                 ["severity"] = lik >= 0.6 ? "critical" : "warning",

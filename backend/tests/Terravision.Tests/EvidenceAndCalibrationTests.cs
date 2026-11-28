@@ -105,6 +105,8 @@ public class CalibrationTests
         Assert.True(f.BrierCalibrated < f.BrierRaw, $"{f.BrierCalibrated} vs {f.BrierRaw}");
         var at08 = c.Apply("runaway", null, 0.8).Calibrated;
         Assert.InRange(at08, 0.22, 0.42);  // truth 0.32
+        // A saturated physics score still maps to the observed ceiling, not to ~100%.
+        Assert.InRange(c.Apply("runaway", null, 0.999).Calibrated, 0.28, 0.52);  // truth 0.40
         foreach (var bin in f.Bins.Where(b => b.Count > 200))
             Assert.True(Math.Abs(bin.MeanCalibrated - bin.ObservedRate) < 0.08, $"bin {bin.From}: {bin.MeanCalibrated} vs {bin.ObservedRate}");
     }
@@ -115,8 +117,10 @@ public class CalibrationTests
         var c = new Calibrator();
         c.Add(Simulated(4000, p => p, "rollover"));
         var f = c.Fits()["rollover"];
-        Assert.InRange(f.Slope, 0.8, 1.25);
-        Assert.InRange(f.Intercept, -0.3, 0.3);
+        Assert.InRange(f.A, 0.8, 1.25);
+        Assert.InRange(f.B, 0.7, 1.35);
+        Assert.InRange(f.C, -0.35, 0.35);
+        Assert.InRange(c.Apply("rollover", null, 0.5).Calibrated, 0.42, 0.58);
     }
 
     [Fact]

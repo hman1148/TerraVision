@@ -21,3 +21,4 @@ scenario-engine/build*/
 training/scenarios_*.csv
 training/out/*.onnx
 renders/
+backend/src/Terravision.Api/data/
