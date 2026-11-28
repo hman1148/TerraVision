@@ -70,7 +70,7 @@ RunawayProfile runawayProfile(const Road& road, const ScenarioInput& in) {
     const double retarderW = in.driver.usesEngineBrake ? 300e3 : 0;  // ~400 hp engine brake
     const double step = 10;
     double v = plannedSpeed(road, in, in.startStationM);
-    double temp = 60;  // warm brakes
+    double temp = in.initialBrakeTempC;  // 60 C = warm brakes
     const double end = std::min(road.length(), in.startStationM + in.horizonM);
     for (double s = in.startStationM; s <= end; s += step) {
         const RoadPoint rp = road.at(s);
@@ -101,6 +101,23 @@ RunawayProfile runawayProfile(const Road& road, const ScenarioInput& in) {
 }
 
 }  // namespace
+
+BrakeProfile brakeProfile(const Road& road, const ScenarioInput& in) {
+    const RunawayProfile p = runawayProfile(road, in);
+    return {p.s, p.v, p.tempC};
+}
+
+namespace {
+double sampleAt(const std::vector<double>& st, const std::vector<double>& col, double s) {
+    if (st.empty()) return 0;
+    const double h = st.size() > 1 ? st[1] - st[0] : 1;
+    const size_t i = std::min(static_cast<size_t>(std::max(0.0, s - st[0]) / h), st.size() - 1);
+    return col[i];
+}
+}  // namespace
+
+double BrakeProfile::tempAt(double s) const { return sampleAt(stationM, tempC, s); }
+double BrakeProfile::speedAt(double s) const { return sampleAt(stationM, speedMps, s); }
 
 double TruckConfig::grossMassKg() const {
     const double lf = cargo == CargoType::Empty ? 0 : clamp01(loadFraction);

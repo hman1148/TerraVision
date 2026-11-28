@@ -3,7 +3,10 @@
 #include <vulkan/vulkan.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
+#include <map>
+#include <unordered_map>
 #include <stdexcept>
 #include <string>
 
@@ -31,7 +34,25 @@ struct GpuMesh {
     Buffer vertices, indices;
     uint32_t indexCount = 0;
     bool live = false;
+    glm::vec3 bmin{0}, bmax{0};  // model-space bounds, for culling
 };
+
+/** True if the model-space box is entirely outside the clip volume of `mvp` (Vulkan 0..1 depth). */
+bool outsideFrustum(const glm::mat4& mvp, const glm::vec3& mn, const glm::vec3& mx) {
+    int out[6] = {0, 0, 0, 0, 0, 0};
+    for (int i = 0; i < 8; ++i) {
+        const glm::vec4 c = mvp * glm::vec4(i & 1 ? mx.x : mn.x, i & 2 ? mx.y : mn.y, i & 4 ? mx.z : mn.z, 1);
+        out[0] += c.x < -c.w;
+        out[1] += c.x > c.w;
+        out[2] += c.y < -c.w;
+        out[3] += c.y > c.w;
+        out[4] += c.z < 0;
+        out[5] += c.z > c.w;
+    }
+    for (int k : out)
+        if (k == 8) return true;
+    return false;
+}
 
 struct FrameUbo {
     glm::mat4 viewProj;
@@ -83,6 +104,12 @@ struct VkRenderer::Impl {
     VkRenderPass shadowPass = VK_NULL_HANDLE;
     VkFramebuffer shadowFramebuffer = VK_NULL_HANDLE;
     Buffer shadowUbo;
+    // Cache of the static casters' depth (see FrameParams::staticShadowKey) and a pass that keeps it.
+    VkImage shadowCache = VK_NULL_HANDLE;
+    VkDeviceMemory shadowCacheMem = VK_NULL_HANDLE;
+    VkImageView shadowCacheView = VK_NULL_HANDLE;
+    VkRenderPass shadowPassLoad = VK_NULL_HANDLE;
+    uint64_t cachedShadowKey = 0;
 
     VkCommandPool cmdPool = VK_NULL_HANDLE;
     VkCommandBuffer cmd = VK_NULL_HANDLE;
@@ -123,6 +150,10 @@ struct VkRenderer::Impl {
         vkDestroySampler(device, shadowSampler, nullptr);
         vkDestroyFramebuffer(device, shadowFramebuffer, nullptr);
         vkDestroyRenderPass(device, shadowPass, nullptr);
+        vkDestroyRenderPass(device, shadowPassLoad, nullptr);
+        vkDestroyImageView(device, shadowCacheView, nullptr);
+        vkDestroyImage(device, shadowCache, nullptr);
+        vkFreeMemory(device, shadowCacheMem, nullptr);
         vkDestroyImageView(device, shadowView, nullptr);
         vkDestroyImage(device, shadowImage, nullptr);
         vkFreeMemory(device, shadowMem, nullptr);
@@ -336,8 +367,13 @@ struct VkRenderer::Impl {
     }
 
     void createShadowTargets() {
-        createImage(VK_FORMAT_D32_SFLOAT, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+        createImage(VK_FORMAT_D32_SFLOAT,
+                    VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
+                        VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
                     VK_IMAGE_ASPECT_DEPTH_BIT, shadowImage, shadowMem, shadowView, shadowSize, shadowSize);
+        createImage(VK_FORMAT_D32_SFLOAT,
+                    VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+                    VK_IMAGE_ASPECT_DEPTH_BIT, shadowCache, shadowCacheMem, shadowCacheView, shadowSize, shadowSize);
         VkAttachmentDescription att{};
         att.format = VK_FORMAT_D32_SFLOAT;
         att.samples = VK_SAMPLE_COUNT_1_BIT;
@@ -372,6 +408,13 @@ struct VkRenderer::Impl {
         ci.dependencyCount = 2;
         ci.pDependencies = deps;
         VK_CHECK(vkCreateRenderPass(device, &ci, nullptr, &shadowPass));
+        // Same pass, but it keeps the depth already in the map (static casters copied from the cache).
+        att.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+        att.initialLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+        deps[0].srcStageMask = VK_PIPELINE_STAGE_TRANSFER_BIT;
+        deps[0].srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        deps[0].dstAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT;
+        VK_CHECK(vkCreateRenderPass(device, &ci, nullptr, &shadowPassLoad));
         VkFramebufferCreateInfo fi{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
         fi.renderPass = shadowPass;
         fi.attachmentCount = 1;
@@ -578,6 +621,20 @@ struct VkRenderer::Impl {
         return it.mesh >= 0 && it.mesh < static_cast<int>(meshes.size()) && meshes[it.mesh].live && meshes[it.mesh].indexCount > 0;
     }
 
+    /** Frustum and draw-distance culling (Background items are never culled). */
+    bool visible(const DrawItem& it, const glm::mat4& viewProj, const glm::vec3& eye, bool useDistance) const {
+        if (it.pass == Pass::Background || !it.cull) return true;
+        const GpuMesh& m = meshes[it.mesh];
+        if (outsideFrustum(viewProj * it.model, m.bmin, m.bmax)) return false;
+        if (useDistance && it.maxDistance > 0) {
+            // Distance from the eye to the box (boxes of static items are in world space; model = identity).
+            const glm::vec3 c = glm::vec3(it.model * glm::vec4((m.bmin + m.bmax) * 0.5f, 1));
+            const float r = glm::length(m.bmax - m.bmin) * 0.5f;
+            if (glm::length(c - eye) - r > it.maxDistance) return false;
+        }
+        return true;
+    }
+
     void createCommands() {
         VkCommandPoolCreateInfo ci{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
         ci.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
@@ -593,6 +650,8 @@ struct VkRenderer::Impl {
     }
 
     // ---------------------------------------------------------------- per frame
+
+    RenderStats stats;
 
     std::vector<uint8_t> render(const FrameParams& f, const std::vector<DrawItem>& items) {
         FrameUbo u;
@@ -611,29 +670,96 @@ struct VkRenderer::Impl {
         su.viewProj = f.lightViewProj;
         std::memcpy(shadowUbo.mapped, &su, sizeof su);
 
+        stats = {};
         VK_CHECK(vkResetCommandBuffer(cmd, 0));
         VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
         bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
         VK_CHECK(vkBeginCommandBuffer(cmd, &bi));
 
         // Pass 1: sun shadow map (cleared even when shadows are off, so the sampler reads "lit").
+        // With a staticShadowKey, static casters are rendered once and copied from a cache on later
+        // frames; only dynamic items (vehicles) are drawn each frame.
         {
-            VkClearValue sc;
-            sc.depthStencil = {1, 0};
-            VkRenderPassBeginInfo sp{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
-            sp.renderPass = shadowPass;
-            sp.framebuffer = shadowFramebuffer;
-            sp.renderArea = {{0, 0}, {static_cast<uint32_t>(shadowSize), static_cast<uint32_t>(shadowSize)}};
-            sp.clearValueCount = 1;
-            sp.pClearValues = &sc;
-            vkCmdBeginRenderPass(cmd, &sp, VK_SUBPASS_CONTENTS_INLINE);
-            if (f.shadows) {
+            const bool useCache = f.shadows && f.staticShadowKey != 0;
+            const bool hit = useCache && f.staticShadowKey == cachedShadowKey;
+            auto beginShadow = [&](VkRenderPass pass) {
+                VkClearValue sc;
+                sc.depthStencil = {1, 0};
+                VkRenderPassBeginInfo sp{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
+                sp.renderPass = pass;
+                sp.framebuffer = shadowFramebuffer;
+                sp.renderArea = {{0, 0}, {static_cast<uint32_t>(shadowSize), static_cast<uint32_t>(shadowSize)}};
+                sp.clearValueCount = 1;
+                sp.pClearValues = &sc;
+                vkCmdBeginRenderPass(cmd, &sp, VK_SUBPASS_CONTENTS_INLINE);
                 vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, shadowPipeline);
                 vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, shadowPipelineLayout, 0, 1, &shadowDescSet, 0, nullptr);
+            };
+            auto drawCasters = [&](int which) {  // 0 all, 1 static only, 2 dynamic only
                 for (const auto& it : items)
-                    if (it.pass == Pass::Opaque && it.castsShadow && drawable(it)) drawItem(shadowPipelineLayout, it, 0);
+                    if (it.pass == Pass::Opaque && it.castsShadow && drawable(it) &&
+                        (which == 0 || (which == 1) != it.dynamic) && visible(it, f.lightViewProj, f.cameraPos, false)) {
+                        drawItem(shadowPipelineLayout, it, 0);
+                        stats.shadowTriangles += meshes[it.mesh].indexCount / 3;
+                    }
+            };
+            auto barrier = [&](VkImage img, VkImageLayout from, VkImageLayout to, VkAccessFlags srcA, VkAccessFlags dstA,
+                               VkPipelineStageFlags srcS, VkPipelineStageFlags dstS) {
+                VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+                b.oldLayout = from;
+                b.newLayout = to;
+                b.srcAccessMask = srcA;
+                b.dstAccessMask = dstA;
+                b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+                b.image = img;
+                b.subresourceRange = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1};
+                vkCmdPipelineBarrier(cmd, srcS, dstS, 0, 0, nullptr, 0, nullptr, 1, &b);
+            };
+            VkImageCopy region{};
+            region.srcSubresource = region.dstSubresource = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 0, 1};
+            region.extent = {static_cast<uint32_t>(shadowSize), static_cast<uint32_t>(shadowSize), 1};
+            const auto T = VK_PIPELINE_STAGE_TRANSFER_BIT;
+            const auto FS = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+            const auto LF = VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+            const auto EF = VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT;
+            const auto DW = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+            const auto DRW = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | DW;
+
+            if (!useCache) {
+                beginShadow(shadowPass);
+                if (f.shadows) drawCasters(0);
+                vkCmdEndRenderPass(cmd);
+            } else {
+                if (!hit) {
+                    // Static casters into the map, then keep a copy.
+                    beginShadow(shadowPass);
+                    drawCasters(1);
+                    vkCmdEndRenderPass(cmd);  // -> SHADER_READ_ONLY
+                    barrier(shadowImage, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, 0,
+                            VK_ACCESS_TRANSFER_READ_BIT, FS, T);
+                    barrier(shadowCache, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0,
+                            VK_ACCESS_TRANSFER_WRITE_BIT, T, T);
+                    vkCmdCopyImage(cmd, shadowImage, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, shadowCache,
+                                   VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+                    barrier(shadowCache, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                            VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT, T, T);
+                    barrier(shadowImage, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+                            VK_ACCESS_TRANSFER_READ_BIT, DRW, T, EF);
+                    cachedShadowKey = f.staticShadowKey;
+                } else {
+                    barrier(shadowImage, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_ACCESS_SHADER_READ_BIT,
+                            VK_ACCESS_TRANSFER_WRITE_BIT, FS, T);
+                    vkCmdCopyImage(cmd, shadowCache, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, shadowImage,
+                                   VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+                    barrier(shadowImage, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+                            VK_ACCESS_TRANSFER_WRITE_BIT, DRW, T, EF);
+                }
+                beginShadow(shadowPassLoad);
+                drawCasters(2);
+                vkCmdEndRenderPass(cmd);  // -> SHADER_READ_ONLY
+                (void)LF;
+                (void)DW;
             }
-            vkCmdEndRenderPass(cmd);
         }
 
         VkClearValue clears[2];
@@ -651,7 +777,11 @@ struct VkRenderer::Impl {
         for (int pass = 0; pass < 3; ++pass) {
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelines[pass]);
             for (const auto& it : items)
-                if (static_cast<int>(it.pass) == pass && drawable(it)) drawItem(pipelineLayout, it, pass == 0 ? 1.f : 0.f);
+                if (static_cast<int>(it.pass) == pass && drawable(it) && visible(it, f.viewProj, f.cameraPos, true)) {
+                    drawItem(pipelineLayout, it, pass == 0 ? 1.f : 0.f);
+                    stats.triangles += meshes[it.mesh].indexCount / 3;
+                    ++stats.draws;
+                }
         }
         vkCmdEndRenderPass(cmd);
 
@@ -697,6 +827,14 @@ int VkRenderer::upload(const MeshData& mesh) {
     if (ib) std::memcpy(g.indices.mapped, mesh.indices.data(), ib);
     g.indexCount = static_cast<uint32_t>(mesh.indices.size());
     g.live = true;
+    if (!mesh.vertices.empty()) {
+        g.bmin = g.bmax = glm::vec3(mesh.vertices[0].pos[0], mesh.vertices[0].pos[1], mesh.vertices[0].pos[2]);
+        for (const auto& v : mesh.vertices) {
+            const glm::vec3 p(v.pos[0], v.pos[1], v.pos[2]);
+            g.bmin = glm::min(g.bmin, p);
+            g.bmax = glm::max(g.bmax, p);
+        }
+    }
     impl_->meshes.push_back(g);
     return static_cast<int>(impl_->meshes.size() - 1);
 }
@@ -711,6 +849,35 @@ void VkRenderer::release(int h) {
 
 std::vector<uint8_t> VkRenderer::render(const FrameParams& f, const std::vector<DrawItem>& items) {
     return impl_->render(f, items);
+}
+
+const RenderStats& VkRenderer::lastStats() const { return impl_->stats; }
+
+std::vector<int> VkRenderer::uploadChunked(const MeshData& mesh, float tileM) {
+    std::vector<int> out;
+    if (mesh.indices.empty()) return out;
+    // Bucket triangles by the xy tile of their centroid; vertices are re-indexed per tile.
+    std::map<std::pair<int, int>, MeshData> tiles;
+    std::map<std::pair<int, int>, std::unordered_map<uint32_t, uint32_t>> remap;
+    for (size_t t = 0; t + 2 < mesh.indices.size(); t += 3) {
+        glm::vec3 c(0);
+        for (int k = 0; k < 3; ++k) {
+            const Vertex& v = mesh.vertices[mesh.indices[t + k]];
+            c += glm::vec3(v.pos[0], v.pos[1], v.pos[2]);
+        }
+        c /= 3.f;
+        const std::pair<int, int> key{static_cast<int>(std::floor(c.x / tileM)), static_cast<int>(std::floor(c.y / tileM))};
+        MeshData& dst = tiles[key];
+        auto& rm = remap[key];
+        for (int k = 0; k < 3; ++k) {
+            const uint32_t src = mesh.indices[t + k];
+            auto [it, inserted] = rm.try_emplace(src, static_cast<uint32_t>(dst.vertices.size()));
+            if (inserted) dst.vertices.push_back(mesh.vertices[src]);
+            dst.indices.push_back(it->second);
+        }
+    }
+    for (auto& [key, m] : tiles) out.push_back(upload(m));
+    return out;
 }
 
 }  // namespace tv::render

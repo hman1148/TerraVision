@@ -5,6 +5,8 @@
 //   tv-scenario dataset --n 20000 --seed 7 --out data.csv  labelled synthetic training data
 //   tv-scenario render <corridor> --out dir [--width 1280 --height 720 --fps 24 --seconds 10] [request.json]
 //   tv-scenario showcase --out dir                         render every showcase corridor
+//   tv-scenario routes                                     mountain routes
+//   tv-scenario ahead <route> [request.json]               road-ahead hazards for a truck on a route
 
 #include <chrono>
 #include <cstring>
@@ -85,6 +87,26 @@ int main(int argc, char** argv) {
             } else {
                 std::cout << predictOne(pos[0], req).dump(2) << "\n";
             }
+            return 0;
+        }
+        if (cmd == "routes") {
+            for (const auto& id : routeIds()) {
+                const auto r = loadRoute(id);
+                std::cout << id << "  " << r->name << "  (" << r->length() / 1609.344 << " mi, " << r->segments.size()
+                          << " segments)\n";
+            }
+            return 0;
+        }
+        if (cmd == "ahead") {
+            if (pos.empty()) return usage();
+            const auto route = loadRoute(pos[0]);
+            const json req = pos.size() > 1 ? readJson(pos[1]) : json::object();
+            const AheadRequest q = parseAheadRequest(req, *route);
+            const auto t0 = std::chrono::steady_clock::now();
+            const AheadResult r = assessRoadAhead(*route, q);
+            std::cerr << "assessed in " << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count()
+                      << " ms\n";
+            std::cout << aheadToJson(*route, r, q).dump(2) << "\n";
             return 0;
         }
         if (cmd == "dataset") {

@@ -1,5 +1,6 @@
 #include "tv/scenario/scenario_json.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <functional>
@@ -50,6 +51,8 @@ ScenarioRequest parseRequest(const json& j, const Scene& scene) {
     opt(j, "startStationM", in.startStationM);
     opt(j, "horizonM", in.horizonM);
     opt(j, "leadHardBrakeRatePerHour", in.leadHardBrakeRatePerHour);
+    opt(j, "initialBrakeTempC", in.initialBrakeTempC);
+    in.initialBrakeTempC = std::clamp(in.initialBrakeTempC, 0.0, 900.0);
     in.startStationM = std::clamp(in.startStationM, 0.0, std::max(0.0, scene.road.length() - 100));
     in.horizonM = std::clamp(in.horizonM, 200.0, 20'000.0);
 
@@ -116,6 +119,7 @@ json inputToJson(const ScenarioInput& in) {
     return {{"startStationM", in.startStationM},
             {"horizonM", in.horizonM},
             {"leadHardBrakeRatePerHour", in.leadHardBrakeRatePerHour},
+            {"initialBrakeTempC", in.initialBrakeTempC},
             {"conditions",
              {{"surface", toString(in.conditions.surface)},
               {"visibilityM", in.conditions.visibilityM},

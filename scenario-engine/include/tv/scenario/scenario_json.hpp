@@ -36,3 +36,22 @@ nlohmann::json resultToJson(const Scene& scene, const ScenarioRequest& req, cons
 std::string requestKey(const ScenarioRequest& req);
 
 }  // namespace tv::scenario
+
+#include "tv/scenario/route.hpp"
+
+namespace tv::scenario {
+
+nlohmann::json routeSummary(const Route& route);
+/** Segments plus the profile (lat/lon, milepost, elevation, grade) every `stepM` metres. */
+nlohmann::json routeDetail(const Route& route, double stepM);
+
+/**
+ * Road-ahead request JSON:
+ * { routeId, fromStationM | fromMilepost | position: {lat, lon}, lookaheadM,
+ *   conditions: { surface, snowLineFt | snowLineM, aboveSnowLine, visibilityM, night },
+ *   truck: {...}, driver: {...}, initialBrakeTempC, cost: {...} }      (truck/driver as in parseRequest)
+ */
+AheadRequest parseAheadRequest(const nlohmann::json& j, const Route& route);
+nlohmann::json aheadToJson(const Route& route, const AheadResult& r, const AheadRequest& req);
+
+}  // namespace tv::scenario

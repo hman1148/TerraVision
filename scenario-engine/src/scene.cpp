@@ -1,4 +1,5 @@
 #include "tv/scenario/scene.hpp"
+#include "tv/scenario/route.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -549,7 +550,23 @@ std::vector<std::string> corridorIds() {
             "fog-hill-crest", "work-zone-tailgating", "snow-downhill-jackknife"};
 }
 
+Scene sceneAroundRoad(std::string id, std::string name, std::string description, Road road, Biome biome, double lat0,
+                      double lon0, uint32_t seed, int treeCount) {
+    Scene sc;
+    sc.id = std::move(id);
+    sc.name = std::move(name);
+    sc.description = std::move(description);
+    sc.lat0 = lat0;
+    sc.lon0 = lon0;
+    sc.biome = biome;
+    sc.road = std::move(road);
+    sc.terrain = terrainAroundRoad(sc.road, sc.biome, 1400, 12, seed, std::nullopt);
+    scatterTrees(sc, treeCount, seed + 7, 25, 32);
+    return sc;
+}
+
 std::shared_ptr<const Scene> loadScene(const std::string& id) {
+    if (isRouteSceneId(id)) return loadRouteScene(id);
     static std::mutex mu;
     static std::map<std::string, std::shared_ptr<const Scene>> cache;
     std::lock_guard<std::mutex> lk(mu);

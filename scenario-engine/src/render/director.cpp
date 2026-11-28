@@ -1,3 +1,9 @@
+#include <chrono>
+#include <thread>
+#include <mutex>
+#include <deque>
+#include <condition_variable>
+#include <atomic>
 #include "tv/render/director.hpp"
 
 #include <algorithm>
@@ -141,25 +147,132 @@ glm::vec3 clearSightLine(const Scene& sc, const glm::dvec3& origin, glm::vec3 ey
     return eye;
 }
 
-void writePng(const std::string& path, const std::vector<uint8_t>& rgba, int w, int h, int ss) {
-    const int ow = w / ss, oh = h / ss;
-    std::vector<uint8_t> out(static_cast<size_t>(ow) * oh * 3);
-    for (int y = 0; y < oh; ++y)
-        for (int x = 0; x < ow; ++x)
-            for (int c = 0; c < 3; ++c) {
-                int sum = 0;
-                for (int dy = 0; dy < ss; ++dy)
-                    for (int dx = 0; dx < ss; ++dx) sum += rgba[(static_cast<size_t>(y * ss + dy) * w + (x * ss + dx)) * 4 + c];
-                out[(static_cast<size_t>(y) * ow + x) * 3 + c] = static_cast<uint8_t>(sum / (ss * ss));
-            }
-    if (!stbi_write_png(path.c_str(), ow, oh, 3, out.data(), ow * 3)) throw std::runtime_error("failed to write " + path);
-}
-
 std::string shellQuote(const std::string& s) {
     std::string r = "'";
     for (char ch : s) r += ch == '\'' ? std::string("'\\''") : std::string(1, ch);
     return r + "'";
 }
+
+/**
+ * Takes rendered frames off the render thread: box-filters the supersampled frame down and streams
+ * raw RGB into an ffmpeg process (no per-frame PNG compression). Runs on its own thread so
+ * downsampling and H.264 encoding overlap with rendering the next frame. Without ffmpeg it falls back
+ * to numbered PNGs. The poster frame is written as a PNG either way.
+ */
+class FrameSink {
+public:
+    struct Output {
+        std::string videoPath, posterPath;
+    };
+
+    FrameSink(const std::string& outDir, const ClipOptions& opt, int w, int h, int ss, int posterFrame)
+        : dir_(outDir), w_(w), h_(h), ss_(ss), posterFrame_(posterFrame), keepFrames_(opt.keepFrames) {
+        fs::create_directories(dir_);
+        const int ow = w / ss, oh = h / ss;
+        if (opt.encodeVideo && std::system("command -v ffmpeg > /dev/null 2>&1") == 0) {
+            video_ = (dir_ / "clip.mp4").string();
+            char cmd[1024];
+            std::snprintf(cmd, sizeof cmd,
+                          "ffmpeg -y -loglevel error -f rawvideo -pix_fmt rgb24 -s %dx%d -framerate %g -i - "
+                          "-c:v libx264 -preset veryfast -crf %d -pix_fmt yuv420p -movflags +faststart %s",
+                          ow, oh, opt.fps, opt.crf, shellQuote(video_ + ".part.mp4").c_str());
+            pipe_ = popen(cmd, "w");
+        }
+        if (!pipe_ || keepFrames_) fs::create_directories(dir_ / "frames");
+        worker_ = std::thread([this] { run(); });
+    }
+    ~FrameSink() {
+        if (worker_.joinable()) finish();
+    }
+
+    void push(int index, std::vector<uint8_t> rgba) {
+        std::unique_lock<std::mutex> lk(mu_);
+        // Bounded queue: at most two frames in flight keeps memory flat for long clips.
+        cv_.wait(lk, [&] { return queue_.size() < 2; });
+        queue_.push_back({index, std::move(rgba)});
+        cv_.notify_all();
+    }
+
+    Output finish() {
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            done_ = true;
+        }
+        cv_.notify_all();
+        if (worker_.joinable()) worker_.join();
+        Output o;
+        o.posterPath = poster_;
+        if (pipe_) {
+            const int rc = pclose(pipe_);
+            pipe_ = nullptr;
+            if (rc == 0 && !failed_) {
+                fs::rename(video_ + ".part.mp4", video_);  // appears atomically for the HTTP server
+                o.videoPath = video_;
+            }
+        }
+        if (!keepFrames_ && !o.videoPath.empty()) fs::remove_all(dir_ / "frames");
+        return o;
+    }
+
+private:
+    void run() {
+        const int ow = w_ / ss_, oh = h_ / ss_;
+        std::vector<uint8_t> rgb(static_cast<size_t>(ow) * oh * 3);
+        for (;;) {
+            std::pair<int, std::vector<uint8_t>> job;
+            {
+                std::unique_lock<std::mutex> lk(mu_);
+                cv_.wait(lk, [&] { return done_ || !queue_.empty(); });
+                if (queue_.empty()) return;
+                job = std::move(queue_.front());
+                queue_.pop_front();
+                cv_.notify_all();
+            }
+            const std::vector<uint8_t>& px = job.second;
+            const int ss = ss_, w = w_;
+            const int norm = ss * ss;
+            for (int y = 0; y < oh; ++y) {
+                uint8_t* out = &rgb[static_cast<size_t>(y) * ow * 3];
+                for (int x = 0; x < ow; ++x) {
+                    int r = 0, g = 0, b = 0;
+                    for (int dy = 0; dy < ss; ++dy) {
+                        const uint8_t* src = &px[(static_cast<size_t>(y * ss + dy) * w + x * ss) * 4];
+                        for (int dx = 0; dx < ss; ++dx, src += 4) {
+                            r += src[0];
+                            g += src[1];
+                            b += src[2];
+                        }
+                    }
+                    out[x * 3] = static_cast<uint8_t>(r / norm);
+                    out[x * 3 + 1] = static_cast<uint8_t>(g / norm);
+                    out[x * 3 + 2] = static_cast<uint8_t>(b / norm);
+                }
+            }
+            if (pipe_ && !failed_ && std::fwrite(rgb.data(), 1, rgb.size(), pipe_) != rgb.size()) failed_ = true;
+            if (!pipe_ || keepFrames_) {
+                char name[32];
+                std::snprintf(name, sizeof name, "%05d.png", job.first);
+                stbi_write_png((dir_ / "frames" / name).string().c_str(), ow, oh, 3, rgb.data(), ow * 3);
+            }
+            if (job.first == posterFrame_) {
+                poster_ = (dir_ / "poster.png").string();
+                if (!stbi_write_png(poster_.c_str(), ow, oh, 3, rgb.data(), ow * 3)) poster_.clear();
+            }
+        }
+    }
+
+    fs::path dir_;
+    int w_, h_, ss_, posterFrame_;
+    bool keepFrames_;
+    std::string video_, poster_;
+    FILE* pipe_ = nullptr;
+    bool failed_ = false;
+    std::mutex mu_;
+    std::condition_variable cv_;
+    std::deque<std::pair<int, std::vector<uint8_t>>> queue_;
+    bool done_ = false;
+    std::thread worker_;
+};
 
 /** How far (m) the eye would have to rise for a clear view; lower is a better camera position. */
 float liftNeeded(const Scene& sc, const glm::dvec3& origin, const glm::vec3& eye, const glm::vec3& target) {
@@ -259,9 +372,17 @@ ClipResult Director::renderClip(const Scene& scene, const ScenarioInput& input, 
         if (h >= 0) owned.push_back(h);
         return h;
     };
-    const int hTerrainC = up(st.terrainCoarse), hTerrainF = up(st.terrainFine), hRoad = up(st.road),
-              hMarks = up(st.markings), hStruct = up(st.structures), hSteel = up(st.steel), hBuild = up(st.buildings),
-              hRoof = up(st.rooftop), hConifer = up(st.conifers), hBroad = up(st.broadleaf), hWater = up(st.water);
+    // Static meshes are split into tiles so the renderer can frustum-cull them, per pass (camera and
+    // sun shadow box). On a CPU Vulkan driver the scene is vertex-bound, so this is the main speed-up.
+    auto upTiles = [&](const MeshData& m, float tile) {
+        std::vector<int> hs = r.uploadChunked(m, tile);
+        owned.insert(owned.end(), hs.begin(), hs.end());
+        return hs;
+    };
+    const auto hTerrainC = upTiles(st.terrainCoarse, 600), hTerrainF = upTiles(st.terrainFine, 160),
+               hRoad = upTiles(st.road, 120), hMarks = upTiles(st.markings, 120), hStruct = upTiles(st.structures, 160),
+               hSteel = upTiles(st.steel, 120), hBuild = upTiles(st.buildings, 200), hRoof = upTiles(st.rooftop, 200),
+               hConifer = upTiles(st.conifers, 120), hBroad = upTiles(st.broadleaf, 120), hWater = upTiles(st.water, 400);
     const int hTractorPaint = up(tractorPaint()), hTractorTrim = up(tractorTrim()), hTractorLights = up(tractorLights());
     const int hTrailer = up(trailerMesh(input.truck.cargo)), hTrailerLights = up(trailerLights());
     const glm::vec4 carColors[] = {{0.62f, 0.08f, 0.08f, 1}, {0.82f, 0.83f, 0.86f, 1}, {0.12f, 0.17f, 0.28f, 1},
@@ -309,8 +430,6 @@ ClipResult Director::renderClip(const Scene& scene, const ScenarioInput& input, 
     };
 
     fs::create_directories(outDir);
-    const fs::path framesDir = fs::path(outDir) / "frames";
-    fs::create_directories(framesDir);
     const float aspect = static_cast<float>(opt.width) / opt.height;
     glm::mat4 proj = glm::perspectiveRH_ZO(glm::radians(48.f), aspect, 0.5f, 30000.f);
     proj[1][1] *= -1;  // Vulkan clip space has +y down
@@ -321,6 +440,29 @@ ClipResult Director::renderClip(const Scene& scene, const ScenarioInput& input, 
     res.eventAtSeconds = pre;
     const int posterFrame = std::min(frames - 1, static_cast<int>((pre + std::min(1.2, post)) * opt.fps));
 
+    // Sun shadow camera: one orthographic box for the whole clip, covering everything the truck does
+    // on screen. Fixed light + static scene means the static casters' shadow depth is rendered once
+    // and cached by the renderer; each frame only re-renders the vehicles into it.
+    glm::mat4 lightViewProj(1);
+    {
+        const glm::vec3 sun = glm::normalize(look.frame.sunDir);
+        const glm::mat4 lightView = glm::lookAtRH(sun * 1500.f, glm::vec3(0), glm::vec3(0, 0, 1));
+        glm::vec3 lo(1e9f), hi(-1e9f);
+        for (double t = t0; t <= t1 + 1e-6; t += 0.25) {
+            const glm::vec3 p = glm::vec3(lightView * glm::vec4(glm::vec3(poseAt(truck, t).pos - origin), 1));
+            lo = glm::min(lo, p);
+            hi = glm::max(hi, p);
+        }
+        const glm::vec3 c = (lo + hi) * 0.5f;
+        const float radius = std::clamp(0.5f * std::max(hi.x - lo.x, hi.y - lo.y) + 90.f, 230.f, 420.f);
+        const glm::mat4 lightProj =
+            glm::orthoRH_ZO(c.x - radius, c.x + radius, c.y - radius, c.y + radius, -c.z - 2500.f, -c.z + 2500.f);
+        lightViewProj = lightProj * lightView;
+    }
+    static std::atomic<uint64_t> clipCounter{0};
+    const uint64_t shadowKey = ++clipCounter;
+
+    FrameSink sink(outDir, opt, r.width(), r.height(), ss, posterFrame);
     for (int fi = 0; fi < frames; ++fi) {
         const double t = t0 + fi / opt.fps;
         const Shot shot = shotAt(t);
@@ -329,22 +471,9 @@ ClipResult Director::renderClip(const Scene& scene, const ScenarioInput& input, 
         fp.cameraPos = shot.eye;
         fp.look = look.lookVec;
         fp.timeS = static_cast<float>(t);
-        {
-            // Sun shadow camera: orthographic box around the action, snapped to shadow-map texels so
-            // shadows don't shimmer as the camera moves.
-            const float radius = 230.f;
-            const glm::vec3 sun = glm::normalize(fp.sunDir);
-            glm::vec3 focus = glm::mix(glm::vec3(poseAt(truck, t).pos - origin), glm::vec3(0), 0.4f);
-            const glm::mat4 lightView0 = glm::lookAtRH(sun * 1500.f, glm::vec3(0), glm::vec3(0, 0, 1));
-            glm::vec4 ls = lightView0 * glm::vec4(focus, 1);
-            const float texel = 2 * radius / 2048.f;
-            ls.x = std::floor(ls.x / texel) * texel;
-            ls.y = std::floor(ls.y / texel) * texel;
-            const glm::mat4 lightProj = glm::orthoRH_ZO(ls.x - radius, ls.x + radius, ls.y - radius, ls.y + radius,
-                                                        -ls.z - 2500.f, -ls.z + 2500.f);
-            fp.lightViewProj = lightProj * lightView0;
-            fp.shadows = !input.conditions.night;
-        }
+        fp.lightViewProj = lightViewProj;
+        fp.shadows = !input.conditions.night && !std::getenv("TV_NOSHADOW");
+        fp.staticShadowKey = shadowKey;
 
         std::vector<DrawItem> items;
         auto add = [&](int h, const glm::mat4& m, Material mat, float spec = 0, float emissive = 0, Pass pass = Pass::Opaque,
@@ -362,20 +491,28 @@ ClipResult Director::renderClip(const Scene& scene, const ScenarioInput& input, 
             items.push_back(d);
         };
         const glm::mat4 I(1);
+        auto addTiles = [&](const std::vector<int>& hs, Material mat, float spec, float emissive, bool shadow,
+                            float maxDist) {
+            for (int h : hs) {
+                add(h, I, mat, spec, emissive, Pass::Opaque, glm::vec4(1), shadow);
+                if (h >= 0) items.back().maxDistance = maxDist;
+            }
+        };
         add(hSky, glm::scale(glm::translate(I, shot.eye), glm::vec3(20000)), Material::Sky, 0, 0, Pass::Background);
-        add(hTerrainC, I, Material::Terrain, 0.05f, 0, Pass::Opaque, glm::vec4(1), false);
-        add(hTerrainF, I, Material::Terrain, 0.05f);
-        add(hWater, I, Material::Water, 1.5f, 0, Pass::Opaque, glm::vec4(1), false);
-        add(hBuild, I, Material::Building, 0.2f);
-        add(hRoof, I, Material::Concrete, 0.1f);
-        add(hConifer, I, Material::Foliage, 0.02f);
-        add(hBroad, I, Material::Foliage, 0.02f);
-        add(hStruct, I, Material::Concrete, 0.08f);
-        add(hSteel, I, Material::Generic, 0.9f);
-        add(hRoad, I, Material::Road, look.roadSpecular + 0.15f, 0, Pass::Opaque, glm::vec4(1), false);
-        add(hMarks, I, Material::Marking, look.roadSpecular * 0.5f, input.conditions.night ? 0.25f : 0, Pass::Opaque,
-            glm::vec4(1), false);
+        // Draw distances: beyond these, fog and distance make small detail invisible at clip resolution.
+        addTiles(hTerrainC, Material::Terrain, 0.05f, 0, false, 0);
+        addTiles(hTerrainF, Material::Terrain, 0.05f, 0, true, 0);
+        addTiles(hWater, Material::Water, 1.5f, 0, false, 0);
+        addTiles(hBuild, Material::Building, 0.2f, 0, true, 2500);
+        addTiles(hRoof, Material::Concrete, 0.1f, 0, true, 1200);
+        addTiles(hConifer, Material::Foliage, 0.02f, 0, true, 1300);
+        addTiles(hBroad, Material::Foliage, 0.02f, 0, true, 1300);
+        addTiles(hStruct, Material::Concrete, 0.08f, 0, true, 1800);
+        addTiles(hSteel, Material::Generic, 0.9f, 0, true, 700);
+        addTiles(hRoad, Material::Road, look.roadSpecular + 0.15f, 0, false, 0);
+        addTiles(hMarks, Material::Marking, look.roadSpecular * 0.5f, input.conditions.night ? 0.25f : 0, false, 900);
 
+        const size_t firstDynamic = items.size();
         const float lightGlow = input.conditions.night ? 3.0f : 0.9f;
         const Pose tp = poseAt(truck, t);
         const glm::mat4 tractor = bodyMatrix(glm::vec3(tp.pos - origin), static_cast<float>(tp.yaw),
@@ -405,36 +542,28 @@ ClipResult Director::renderClip(const Scene& scene, const ScenarioInput& input, 
             add(hCarLights, m, Material::Generic, 0, lightGlow);
             add(hShadowCar, ground(cp.pos, cp.yaw), Material::Generic, 0, 0, Pass::Transparent, ao);
         }
+        for (size_t i = firstDynamic; i < items.size(); ++i) items[i].dynamic = true;
         // Event marker pulses; the predicted path fades once the event has happened.
         const float pulse = 0.75f + 0.25f * std::sin(static_cast<float>(t) * 5.f);
         add(hMarker, I, Material::Generic, 0, 0.6f, Pass::Transparent, {1, 1, 1, pulse});
         const float pathAlpha = 1.f - smooth(static_cast<float>(tEvent), static_cast<float>(tEvent + 1.0), static_cast<float>(t));
         if (pathAlpha > 0.01f) add(hPath, I, Material::Generic, 0, 0.5f, Pass::Transparent, {1, 1, 1, pathAlpha});
 
-        const std::vector<uint8_t> px = r.render(fp, items);
-        char name[32];
-        std::snprintf(name, sizeof name, "%05d.png", fi);
-        writePng((framesDir / name).string(), px, r.width(), r.height(), ss);
-        if (fi == posterFrame) {
-            res.posterPath = (fs::path(outDir) / "poster.png").string();
-            fs::copy_file(framesDir / name, res.posterPath, fs::copy_options::overwrite_existing);
-        }
+        const auto pt0 = std::chrono::steady_clock::now();
+        std::vector<uint8_t> px = r.render(fp, items);
+        const auto pt1 = std::chrono::steady_clock::now();
+        sink.push(fi, std::move(px));
+        if (std::getenv("TV_PROFILE"))
+            std::fprintf(stderr, "frame %d draws %d tris %lld shadow %lld render %.0f ms\n", fi, r.lastStats().draws,
+                         r.lastStats().triangles, r.lastStats().shadowTriangles,
+                         std::chrono::duration<double, std::milli>(pt1 - pt0).count());
         if (progress) progress(fi + 1, frames);
     }
 
     for (int h : owned) r.release(h);
-
-    if (opt.encodeVideo && std::system("command -v ffmpeg > /dev/null 2>&1") == 0) {
-        const std::string video = (fs::path(outDir) / "clip.mp4").string();
-        char fpsStr[16];
-        std::snprintf(fpsStr, sizeof fpsStr, "%g", opt.fps);
-        const std::string cmd = std::string("ffmpeg -y -loglevel error -framerate ") + fpsStr + " -i " +
-                                shellQuote((framesDir / "%05d.png").string()) +
-                                " -c:v libx264 -preset veryfast -crf 23 -pix_fmt yuv420p -movflags +faststart " +
-                                shellQuote(video);
-        if (std::system(cmd.c_str()) == 0) res.videoPath = video;
-    }
-    if (!opt.keepFrames && !res.videoPath.empty()) fs::remove_all(framesDir);
+    const FrameSink::Output o = sink.finish();
+    res.videoPath = o.videoPath;
+    res.posterPath = o.posterPath;
     return res;
 }
 

@@ -15,6 +15,10 @@ struct FrameParams {
     glm::mat4 viewProj{1};
     glm::mat4 lightViewProj{1};   // sun shadow map projection
     bool shadows = true;
+    /** Nonzero: static shadow casters are unchanged since the last frame with the same key (same sun,
+     *  same lightViewProj, same static meshes), so their shadow depth is reused from a cache and only
+     *  items marked `dynamic` are rendered into the shadow map. 0 = render every caster each frame. */
+    uint64_t staticShadowKey = 0;
     glm::vec4 look{0};            // overcast, night, wetness, snow (0..1)
     float timeS = 0;
     glm::vec3 cameraPos{0};
@@ -42,6 +46,14 @@ struct DrawItem {
     Pass pass = Pass::Opaque;
     Material material = Material::Generic;
     bool castsShadow = true;      // opaque items only
+    bool cull = true;             // frustum-cull against the mesh bounds
+    bool dynamic = false;         // moves between frames (vehicles); see FrameParams::staticShadowKey
+    float maxDistance = 0;        // >0: skip when the mesh bounds are further than this from the camera
+};
+
+struct RenderStats {
+    int draws = 0;
+    long long triangles = 0, shadowTriangles = 0;
 };
 
 /**
@@ -62,10 +74,14 @@ public:
     int height() const;
 
     int upload(const MeshData& mesh);
+    /** Splits a static mesh into xy tiles of `tileM` metres so each tile can be culled on its own. */
+    std::vector<int> uploadChunked(const MeshData& mesh, float tileM);
     void release(int handle);
 
     /** Renders and returns tightly packed RGBA8 pixels, top row first. */
     std::vector<uint8_t> render(const FrameParams& frame, const std::vector<DrawItem>& items);
+    /** Counts from the most recent render(). */
+    const RenderStats& lastStats() const;
 
 private:
     struct Impl;

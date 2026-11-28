@@ -62,6 +62,7 @@ struct ScenarioInput {
     DriverBehavior driver;
     std::vector<TrafficHazard> traffic;
     double leadHardBrakeRatePerHour = 0.5;  // background chance of a sudden stop ahead
+    double initialBrakeTempC = 60;          // brake drum temperature at startStationM (carried in from earlier grades)
 };
 
 struct MechanismScore {
@@ -105,6 +106,14 @@ struct ScenarioResult {
     glm::dvec3 eventPos{0};
     std::vector<std::string> notes;
 };
+
+/** Speed and brake temperature every 10 m from in.startStationM over the horizon. */
+struct BrakeProfile {
+    std::vector<double> stationM, speedMps, tempC;
+    double tempAt(double s) const;
+    double speedAt(double s) const;
+};
+BrakeProfile brakeProfile(const Road& road, const ScenarioInput& in);
 
 /** Planned speed along the road: driver speed reduced on curves according to compliance. */
 double plannedSpeed(const Road& road, const ScenarioInput& in, double s);

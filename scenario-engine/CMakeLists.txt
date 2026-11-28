@@ -22,6 +22,8 @@ add_library(tv_scenario
   src/physics.cpp
   src/cost.cpp
   src/scene.cpp
+  src/route.cpp
+  src/route_json.cpp
   src/scenario_json.cpp
   src/dataset.cpp)
 target_include_directories(tv_scenario PUBLIC include)
@@ -96,8 +98,13 @@ endif()
 if(TV_BUILD_TESTS)
   enable_testing()
   find_package(GTest REQUIRED)
-  add_executable(tv_scenario_tests tests/test_physics.cpp tests/test_cost.cpp)
+  add_executable(tv_scenario_tests tests/test_physics.cpp tests/test_cost.cpp tests/test_route.cpp)
   target_link_libraries(tv_scenario_tests PRIVATE tv_scenario GTest::gtest_main)
   include(GoogleTest)
   gtest_discover_tests(tv_scenario_tests)
+  if(TARGET tv_render)
+    add_executable(tv_render_tests tests/test_render.cpp)
+    target_link_libraries(tv_render_tests PRIVATE tv_render GTest::gtest_main)
+    gtest_discover_tests(tv_render_tests DISCOVERY_TIMEOUT 60)
+  endif()
 endif()

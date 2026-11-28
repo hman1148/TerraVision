@@ -19,6 +19,18 @@ struct ClipOptions {
     double maxSeconds = 10;  // clip length cap
     bool encodeVideo = true; // needs ffmpeg on PATH
     bool keepFrames = false;
+    int crf = 23;            // H.264 quality (lower = better, larger)
+
+    /** Fast first look: 640x360, no supersampling, 15 fps. Ready in a fraction of the full clip's time. */
+    static ClipOptions preview(const ClipOptions& full) {
+        ClipOptions o = full;
+        o.width = 640;
+        o.height = 360;
+        o.supersample = 1;
+        o.fps = 15;
+        o.crf = 26;
+        return o;
+    }
 };
 
 struct ClipResult {

@@ -7,7 +7,10 @@
 //   GET  /corridors/{id}/geometry?step=25
 //   POST /predict                       body: request JSON (see scenario_json.hpp); returns prediction +
 //                                       render job (queued unless "render": false)
-//   GET  /renders/{key}                 job status
+//   GET  /routes                        mountain routes (I-70, I-5 Grapevine, I-80 Donner)
+//   GET  /routes/{id}?step=400           segments and profile
+//   POST /routes/{id}/ahead              road-ahead hazards for a truck (see parseAheadRequest)
+//   GET  /renders/{key}                 job status (previewUrl appears first, then clipUrl)
 //   GET  /files/{key}/clip.mp4 | poster.png
 //
 // Prediction is fast and runs on the request thread. Rendering is queued to one worker thread that
@@ -15,7 +18,10 @@
 
 #include <httplib.h>
 
+#include <algorithm>
 #include <atomic>
+#include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <deque>
 #include <filesystem>
@@ -39,7 +45,12 @@ struct Job {
     std::string key, status = "queued", error;
     int done = 0, total = 0;
     ScenarioRequest request;
+    bool previewDone = false;
+    double previewSeconds = 0, fullSeconds = 0;
 };
+
+/** Render passes: a quick low-resolution preview first, then the full-quality clip. */
+enum class Quality { Preview, Full };
 
 class RenderQueue {
 public:
@@ -63,23 +74,29 @@ public:
             if (fs::exists(dir_ / key / "clip.mp4")) return statusJson(key, "done", 1, 1, "");
             return nullptr;
         }
-        return statusJson(key, it->second.status, it->second.done, it->second.total, it->second.error);
+        return jobJson(it->second);
     }
 
-    json enqueue(const ScenarioRequest& req) {
+    /** Queues a preview (ahead of all full renders) and a full-quality render; cached on disk by key. */
+    json enqueue(const ScenarioRequest& req, bool preview = true) {
         const std::string key = requestKey(req);
         std::lock_guard<std::mutex> lk(mu_);
         if (fs::exists(dir_ / key / "clip.mp4")) return statusJson(key, "done", 1, 1, "");
         auto it = jobs_.find(key);
-        if (it != jobs_.end() && it->second.status != "failed")
-            return statusJson(key, it->second.status, it->second.done, it->second.total, it->second.error);
+        if (it != jobs_.end() && it->second.status != "failed") return jobJson(it->second);
         Job j;
         j.key = key;
         j.request = req;
+        j.previewDone = fs::exists(dir_ / key / "preview" / "clip.mp4");
         jobs_[key] = j;
-        queue_.push_back(key);
+        if (preview && !j.previewDone) {
+            // Previews go before queued full renders: the dispatcher sees something within seconds.
+            auto pos = std::find_if(queue_.begin(), queue_.end(), [](const auto& e) { return e.second == Quality::Full; });
+            queue_.insert(pos, {key, Quality::Preview});
+        }
+        queue_.push_back({key, Quality::Full});
         cv_.notify_one();
-        return statusJson(key, "queued", 0, 0, "");
+        return jobJson(jobs_[key]);
     }
 
     std::string device() {
@@ -92,6 +109,17 @@ public:
     }
 
 private:
+    json jobJson(const Job& j) {
+        json out = statusJson(j.key, j.status, j.done, j.total, j.error);
+        if (j.previewDone || fs::exists(dir_ / j.key / "preview" / "clip.mp4")) {
+            out["previewUrl"] = "/files/" + j.key + "/preview/clip.mp4";
+            out["previewPosterUrl"] = "/files/" + j.key + "/preview/poster.png";
+        }
+        if (j.previewSeconds > 0) out["previewRenderSeconds"] = std::round(j.previewSeconds * 10) / 10;
+        if (j.fullSeconds > 0) out["renderSeconds"] = std::round(j.fullSeconds * 10) / 10;
+        return out;
+    }
+
     json statusJson(const std::string& key, const std::string& st, int done, int total, const std::string& err) {
         json j{{"key", key}, {"status", st}, {"progress", total ? double(done) / total : 0.0}};
         if (st == "done") {
@@ -114,31 +142,48 @@ private:
         }
         for (;;) {
             std::string key;
+            Quality quality;
             ScenarioRequest req;
             {
                 std::unique_lock<std::mutex> lk(mu_);
                 cv_.wait(lk, [&] { return stop_ || !queue_.empty(); });
                 if (stop_) return;
-                key = queue_.front();
+                key = queue_.front().first;
+                quality = queue_.front().second;
                 queue_.pop_front();
-                jobs_[key].status = "rendering";
-                req = jobs_[key].request;
+                Job& j = jobs_[key];
+                if (j.status == "failed" || (quality == Quality::Preview && j.previewDone)) continue;
+                j.status = quality == Quality::Preview ? "rendering_preview" : "rendering";
+                j.done = 0;
+                req = j.request;
             }
+            const auto t0 = std::chrono::steady_clock::now();
             try {
                 if (!director) throw std::runtime_error("no Vulkan device available");
                 const auto scene = loadScene(req.corridorId);
                 ScenarioResult res = predict(scene->road, req.input);
                 groundActors(*scene, res.actors);
-                const fs::path out = dir_ / key;
-                const auto clip = director->renderClip(*scene, req.input, res, out.string(), opt_, [&](int d, int t) {
+                const bool pv = quality == Quality::Preview;
+                const fs::path out = pv ? dir_ / key / "preview" : dir_ / key;
+                const auto o = pv ? tv::render::ClipOptions::preview(opt_) : opt_;
+                const auto clip = director->renderClip(*scene, req.input, res, out.string(), o, [&](int d, int t) {
                     std::lock_guard<std::mutex> lk(mu_);
                     jobs_[key].done = d;
                     jobs_[key].total = t;
                 });
                 if (clip.videoPath.empty()) throw std::runtime_error("video encoding failed (is ffmpeg installed?)");
+                const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
                 std::lock_guard<std::mutex> lk(mu_);
-                jobs_[key].status = "done";
-                std::cerr << "rendered " << req.corridorId << " (" << key << ")\n";
+                Job& j = jobs_[key];
+                if (pv) {
+                    j.previewDone = true;
+                    j.previewSeconds = secs;
+                    j.status = "preview_ready";
+                } else {
+                    j.fullSeconds = secs;
+                    j.status = "done";
+                }
+                std::cerr << (pv ? "preview " : "rendered ") << req.corridorId << " (" << key << ") in " << secs << " s\n";
             } catch (const std::exception& e) {
                 std::lock_guard<std::mutex> lk(mu_);
                 jobs_[key].status = "failed";
@@ -152,7 +197,7 @@ private:
     tv::render::ClipOptions opt_;
     std::mutex mu_;
     std::condition_variable cv_;
-    std::deque<std::string> queue_;
+    std::deque<std::pair<std::string, Quality>> queue_;
     std::map<std::string, Job> jobs_;
     std::string device_ = "initialising";
     bool software_ = false;
@@ -268,6 +313,79 @@ int main(int argc, char** argv) {
         out["requestKey"] = requestKey(r);
         if (body.value("render", true) && result.mostLikely.type != IncidentType::None)
             out["render"] = queue.enqueue(renderRequest(r));
+        sendJson(res, out);
+    });
+
+    // ---------------------------------------------------------------- mountain routes, road ahead
+    svr.Get("/routes", [](const httplib::Request&, httplib::Response& res) {
+        json out = json::array();
+        for (const auto& id : routeIds()) out.push_back(routeSummary(*loadRoute(id)));
+        sendJson(res, out);
+    });
+
+    svr.Get(R"(/routes/([a-z0-9\-]+))", [](const httplib::Request& req, httplib::Response& res) {
+        try {
+            const double step = req.has_param("step") ? std::clamp(std::stod(req.get_param_value("step")), 50.0, 5000.0) : 400.0;
+            sendJson(res, routeDetail(*loadRoute(req.matches[1]), step));
+        } catch (const std::out_of_range&) {
+            sendJson(res, {{"error", "unknown route"}}, 404);
+        }
+    });
+
+    // Body: see parseAheadRequest. With "render": true the first hazard's 3D clip is queued (preview
+    // then full quality) and its status returned under hazards[0].render.
+    svr.Post(R"(/routes/([a-z0-9\-]+)/ahead)", [&](const httplib::Request& req, httplib::Response& res) {
+        std::shared_ptr<const Route> route;
+        try {
+            route = loadRoute(req.matches[1]);
+        } catch (const std::out_of_range&) {
+            return sendJson(res, {{"error", "unknown route"}}, 404);
+        }
+        json body;
+        try {
+            body = json::parse(req.body.empty() ? "{}" : req.body);
+        } catch (const std::exception& e) {
+            return sendJson(res, {{"error", std::string("invalid JSON: ") + e.what()}}, 400);
+        }
+        AheadRequest q;
+        try {
+            q = parseAheadRequest(body, *route);
+        } catch (const std::exception& e) {
+            return sendJson(res, {{"error", e.what()}}, 400);
+        }
+        const AheadResult r = assessRoadAhead(*route, q, body.value("hazardThreshold", 0.15));
+        json out = aheadToJson(*route, r, q);
+        // Each hazard carries a ready-made /predict request for its 3D scene.
+        for (size_t i = 0; i < r.hazards.size(); ++i) {
+            const Hazard& h = r.hazards[i];
+            json driver = body.value("driver", json::object());
+            {
+                // Same posted-limit adjustment the road-ahead scoring applies on this segment.
+                const double lim = route->segments[h.segment.index].truckSpeedLimitMph * kMphToMps;
+                double v = q.base.driver.speedMps;
+                if (lim > 0 && v > lim) v -= std::clamp(q.base.driver.curveSpeedCompliance, 0.0, 1.0) * (v - lim);
+                driver["speedMps"] = v;
+            }
+            json p = {{"corridorId", h.sceneId},
+                      {"startStationM", h.sceneStartStationM},
+                      {"horizonM", 5800},
+                      {"initialBrakeTempC", h.sceneInitialBrakeTempC},
+                      {"conditions", {{"surface", toString(h.segment.surface)}, {"visibilityM", q.conditions.visibilityM},
+                                      {"night", q.conditions.night}}},
+                      {"truck", body.value("truck", json::object())},
+                      {"driver", driver}};
+            out["hazards"][i]["predictRequest"] = p;
+            if (i == 0 && body.value("render", false)) {
+                try {
+                    const auto scene = loadScene(h.sceneId);
+                    const ScenarioRequest sr = parseRequest(p, *scene);
+                    const ScenarioResult pr = predict(scene->road, sr.input);
+                    if (pr.mostLikely.type != IncidentType::None) out["hazards"][i]["render"] = queue.enqueue(renderRequest(sr));
+                } catch (const std::exception& e) {
+                    out["hazards"][i]["render"] = {{"status", "failed"}, {"error", e.what()}};
+                }
+            }
+        }
         sendJson(res, out);
     });
 

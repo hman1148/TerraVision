@@ -66,10 +66,14 @@ struct Scene {
     double groundAt(double x, double y) const;
 };
 
+/** A scene with generated terrain (and trees) shaped around an existing road. */
+Scene sceneAroundRoad(std::string id, std::string name, std::string description, Road road, Biome biome, double lat0,
+                      double lon0, uint32_t seed, int treeCount);
+
 /** Showcase corridors: ids, in display order. */
 std::vector<std::string> corridorIds();
 
-/** Build (or return the cached) scene for a corridor id. Throws std::out_of_range for unknown ids. */
+/** Build (or return the cached) scene for a corridor id or a route scene id ("route:<route>:<station>"). Throws std::out_of_range for unknown ids. */
 std::shared_ptr<const Scene> loadScene(const std::string& id);
 
 /** Snap actor poses to the ground (terrain off-road, road surface on it, bridge deck on bridges). */
