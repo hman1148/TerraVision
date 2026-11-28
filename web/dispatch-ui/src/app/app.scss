@@ -1,0 +1,181 @@
+:host {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+}
+
+.bar {
+  position: sticky;
+  top: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  gap: 2rem;
+  height: 3.5rem;
+  padding: 0 clamp(1rem, 3vw, 2.5rem);
+  background: var(--p-primary-700);
+  color: #fff;
+}
+
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6rem;
+  color: #fff;
+  text-decoration: none;
+  font-weight: 800;
+  font-size: var(--tv-step-1);
+  letter-spacing: -0.01em;
+}
+
+/* A small sign plate: the same inset-border shape as the score plates. */
+.mark {
+  width: 1.4rem;
+  height: 1rem;
+  border: 1.5px solid #fff;
+  border-radius: 3px;
+  box-shadow: inset 0 0 0 2px var(--p-primary-700), inset 0 0 0 10px #fff;
+}
+
+nav {
+  display: flex;
+  gap: 0.25rem;
+  height: 100%;
+}
+
+nav a {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0 0.85rem;
+  color: rgba(255, 255, 255, 0.82);
+  text-decoration: none;
+  font-weight: 600;
+  border-bottom: 3px solid transparent;
+  border-top: 3px solid transparent;
+}
+
+nav a:hover {
+  color: #fff;
+}
+
+nav a.active {
+  color: #fff;
+  border-bottom-color: #fff;
+}
+
+.tools {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.tools ::ng-deep .p-button,
+.tools ::ng-deep .p-button.p-button-text:not(:disabled):hover,
+.tools ::ng-deep .p-button.p-button-text:not(:disabled):active {
+  color: #fff;
+  border-color: transparent;
+}
+
+/* PrimeNG's light-theme hover is white, which vanishes on the green bar. */
+.tools ::ng-deep .p-button.p-button-text:not(:disabled):hover,
+.tools ::ng-deep .p-button.p-button-text:not(:disabled):active {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.status {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-size: var(--tv-step--1);
+  font-weight: 600;
+}
+
+.dot {
+  width: 0.55rem;
+  height: 0.55rem;
+  border-radius: 50%;
+  background: #fff;
+}
+
+.status.live .dot {
+  background: #7ef0b5;
+  box-shadow: 0 0 0 3px rgba(126, 240, 181, 0.25);
+}
+
+.status.reconnecting .dot,
+.status.connecting .dot {
+  background: var(--tv-high);
+}
+
+.status.offline .dot {
+  background: var(--tv-critical);
+}
+
+main {
+  flex: 1;
+}
+
+.inbox {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  width: 2.5rem;
+  height: 2.5rem;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: #fff;
+  font-size: 1.1rem;
+  cursor: pointer;
+}
+
+.inbox:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.inbox:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 1px;
+}
+
+.count {
+  position: absolute;
+  top: 0.1rem;
+  right: 0;
+  min-width: 1.15rem;
+  height: 1.15rem;
+  padding: 0 0.25rem;
+  box-sizing: border-box;
+  border-radius: 0.6rem;
+  background: #fff;
+  color: var(--p-primary-800);
+  font-size: 0.7rem;
+  font-weight: 800;
+  line-height: 1.15rem;
+  text-align: center;
+}
+
+.inbox.critical .count {
+  background: var(--tv-critical);
+  color: #fff;
+}
+
+@media (max-width: 640px) {
+  .bar {
+    gap: 0.75rem;
+  }
+  .brand {
+    font-size: var(--tv-step-0);
+  }
+  nav a {
+    padding: 0 0.5rem;
+  }
+  nav a .pi {
+    display: none;
+  }
+  .status {
+    display: none;
+  }
+}

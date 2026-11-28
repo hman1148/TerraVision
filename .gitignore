@@ -11,3 +11,8 @@ models/*
 *.onnx
 *.pt
 __pycache__/
+wwwroot/
+dist/
+node_modules/
+*.tsbuildinfo
+.angular/

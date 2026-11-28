@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://terravision.local/schemas/dispatch.notification.v1.schema.json",
+  "title": "dispatch.notification v1",
+  "description": "A message for dispatchers, published to Kafka topic terravision.notifications (or POST /api/v1/notifications). Consumers dedupe on event_id.",
+  "type": "object",
+  "required": ["event_id", "event_type", "schema_version", "produced_at", "producer", "payload"],
+  "properties": {
+    "event_id": { "type": "string", "minLength": 1, "description": "Unique id; redeliveries with the same id are ignored." },
+    "event_type": { "const": "dispatch.notification" },
+    "schema_version": { "const": 1 },
+    "produced_at": { "type": "string", "format": "date-time" },
+    "producer": { "type": "string", "description": "Service that produced it, e.g. weather-agent." },
+    "payload": {
+      "type": "object",
+      "required": ["title", "severity"],
+      "properties": {
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "body": { "type": "string", "maxLength": 4000 },
+        "severity": { "enum": ["info", "warning", "critical"] },
+        "category": { "type": "string", "description": "Free-form grouping, e.g. weather, road_closure, hos, maintenance." },
+        "vehicle_id": { "type": "string" },
+        "latitude": { "type": "number", "minimum": -90, "maximum": 90 },
+        "longitude": { "type": "number", "minimum": -180, "maximum": 180 },
+        "link": { "type": "string", "description": "Relative app path (/vehicles/truck-101) or http(s) URL." },
+        "expires_at": { "type": "string", "format": "date-time", "description": "Dropped if already past on arrival." }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}

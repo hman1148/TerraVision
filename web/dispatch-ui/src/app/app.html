@@ -1,0 +1,58 @@
+<header class="bar">
+  <a routerLink="/fleet" class="brand" aria-label="TerraVision home">
+    <span class="mark" aria-hidden="true"></span>
+    TerraVision
+  </a>
+
+  <nav aria-label="Main">
+    <a routerLink="/fleet" routerLinkActive="active" ariaCurrentWhenActive="page">
+      <i class="pi pi-truck" aria-hidden="true"></i> Fleet
+    </a>
+    <a routerLink="/map" routerLinkActive="active" ariaCurrentWhenActive="page">
+      <i class="pi pi-map" aria-hidden="true"></i> Map
+    </a>
+    <a routerLink="/alerts" routerLinkActive="active" ariaCurrentWhenActive="page">
+      <i class="pi pi-bell" aria-hidden="true"></i> Alerts
+      @if (alerts.openCount() > 0) {
+        <p-badge [value]="alerts.openCount()" severity="danger" [attr.aria-label]="alerts.openCount() + ' open alerts'" />
+      }
+    </a>
+  </nav>
+
+  <div class="tools">
+    <span class="status" [class]="'status ' + hub.status()" role="status">
+      <span class="dot" aria-hidden="true"></span>{{ statusLabel() }}
+    </span>
+    <button
+      type="button"
+      class="inbox"
+      [class.critical]="notifications.unreadCritical() > 0"
+      (click)="notifications.setPanelOpen(true)"
+      [attr.aria-label]="'Notifications, ' + notifications.unreadCount() + ' unread'"
+      pTooltip="Notifications"
+      tooltipPosition="bottom"
+    >
+      <i class="pi pi-inbox" aria-hidden="true"></i>
+      @if (notifications.unreadCount() > 0) {
+        <span class="count num">{{ notifications.unreadCount() > 99 ? '99+' : notifications.unreadCount() }}</span>
+      }
+    </button>
+    <p-button
+      [icon]="dark() ? 'pi pi-sun' : 'pi pi-moon'"
+      [text]="true"
+      [rounded]="true"
+      severity="secondary"
+      (onClick)="toggleTheme()"
+      [ariaLabel]="dark() ? 'Switch to day mode' : 'Switch to night mode'"
+      [pTooltip]="dark() ? 'Day mode' : 'Night mode'"
+      tooltipPosition="bottom"
+    />
+  </div>
+</header>
+
+<main>
+  <router-outlet />
+</main>
+
+<tv-notifications-panel />
+<p-toast position="bottom-right" />

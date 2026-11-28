@@ -6,14 +6,23 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <!-- Build with -p:EnableVisionGrpc=false for a telematics-only API with no NuGet dependencies. -->
     <EnableVisionGrpc Condition="'$(EnableVisionGrpc)' == ''">true</EnableVisionGrpc>
+    <!-- Build with -p:EnableKafka=false to drop the Kafka consumer (REST notifications still work). -->
+    <EnableKafka Condition="'$(EnableKafka)' == ''">true</EnableKafka>
   </PropertyGroup>
 
   <PropertyGroup Condition="'$(EnableVisionGrpc)' == 'true'">
     <DefineConstants>$(DefineConstants);VISION_GRPC</DefineConstants>
   </PropertyGroup>
 
+  <PropertyGroup Condition="'$(EnableKafka)' == 'true'">
+    <DefineConstants>$(DefineConstants);KAFKA</DefineConstants>
+  </PropertyGroup>
+
   <ItemGroup>
     <ProjectReference Include="..\Terravision.Application\Terravision.Application.csproj" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(EnableKafka)' == 'true'">
+    <ProjectReference Include="..\Terravision.Infrastructure.Kafka\Terravision.Infrastructure.Kafka.csproj" />
   </ItemGroup>
   <ItemGroup Condition="'$(EnableVisionGrpc)' == 'true'">
     <ProjectReference Include="..\Terravision.Infrastructure.Vision\Terravision.Infrastructure.Vision.csproj" />

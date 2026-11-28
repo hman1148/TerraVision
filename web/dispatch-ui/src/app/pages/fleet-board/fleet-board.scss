@@ -1,0 +1,78 @@
+.head {
+  margin-bottom: 1.25rem;
+}
+
+h1 {
+  font-size: var(--tv-step-3);
+  max-width: 32ch;
+}
+
+.head p {
+  margin: 0.5rem 0 0;
+}
+
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  justify-content: space-between;
+  margin-bottom: 1rem;
+}
+
+.panel {
+  overflow: hidden;
+}
+
+.row {
+  cursor: pointer;
+}
+
+.row:focus-visible {
+  outline: 2px solid var(--p-primary-color);
+  outline-offset: -2px;
+}
+
+/* Low-risk rows step back so the eye lands on trucks that need action. */
+.row.quiet td {
+  color: var(--tv-muted);
+}
+
+.truck {
+  font-weight: 700;
+  font-size: var(--tv-step-1);
+}
+
+.row.quiet .truck {
+  font-weight: 600;
+  font-size: var(--tv-step-0);
+}
+
+.why {
+  max-width: 28rem;
+}
+
+.sep {
+  color: var(--tv-muted);
+}
+
+.r {
+  text-align: right;
+}
+
+.alerts {
+  color: var(--tv-critical);
+}
+
+.empty {
+  padding: 2.5rem 1rem;
+  text-align: center;
+  color: var(--tv-muted);
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+}

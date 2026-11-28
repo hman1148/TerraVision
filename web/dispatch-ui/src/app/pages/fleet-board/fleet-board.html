@@ -1,0 +1,121 @@
+<section class="page">
+  <header class="head">
+    <div>
+      <h1>{{ headline() }}</h1>
+      <p class="muted">
+        Ranked by predicted collision risk over the last 12 hours of driving.
+        @if (store.openAlerts() > 0) {
+          <a routerLink="/alerts">{{ store.openAlerts() }} open alerts</a>.
+        }
+      </p>
+    </div>
+  </header>
+
+  <div class="filters">
+    <p-selectbutton
+      [options]="bandOptions()"
+      [ngModel]="store.bandFilter()"
+      (ngModelChange)="setBand($event)"
+      optionLabel="label"
+      optionValue="value"
+      [allowEmpty]="false"
+      ariaLabelledBy="bandFilterLabel"
+    />
+    <span id="bandFilterLabel" class="sr-only">Filter by risk band</span>
+    <p-iconfield>
+      <p-inputicon class="pi pi-search" />
+      <input
+        pInputText
+        type="search"
+        placeholder="Find a truck"
+        aria-label="Find a truck"
+        [ngModel]="store.search()"
+        (ngModelChange)="store.setSearch($event)"
+      />
+    </p-iconfield>
+  </div>
+
+  @if (store.error()) {
+    <p-message severity="error">{{ store.error()! }}</p-message>
+    <p-button label="Try again" icon="pi pi-refresh" [text]="true" (onClick)="store.load()" />
+  }
+
+  <div class="panel">
+    <p-table
+      [value]="store.filtered()"
+      dataKey="vehicleId"
+      [rowHover]="true"
+      [loading]="store.loading() && store.vehicles().length === 0"
+      [tableStyle]="{ 'min-width': '56rem' }"
+      [scrollable]="true"
+    >
+      <ng-template #header>
+        <tr>
+          <th scope="col" style="width: 5rem">Risk</th>
+          <th scope="col" pSortableColumn="vehicleId">Truck <p-sorticon field="vehicleId" /></th>
+          <th scope="col">Why</th>
+          <th scope="col" pSortableColumn="eventsLastHour" class="r">Events, last hour <p-sorticon field="eventsLastHour" /></th>
+          <th scope="col" pSortableColumn="openAlerts" class="r">Open alerts <p-sorticon field="openAlerts" /></th>
+          <th scope="col" class="r">Speed</th>
+          <th scope="col" pSortableColumn="lastSeen">Last report <p-sorticon field="lastSeen" /></th>
+        </tr>
+      </ng-template>
+
+      <ng-template #body let-v>
+        <tr
+          class="row"
+          [class.quiet]="v.band === 'Low'"
+          tabindex="0"
+          (click)="open(v)"
+          (keydown.enter)="open(v)"
+          [attr.aria-label]="'Open ' + v.vehicleId"
+        >
+          <td><tv-score-plate [score]="v.score" [band]="v.band" [insufficient]="v.insufficientData" /></td>
+          <td class="truck">{{ v.vehicleId }}</td>
+          <td class="why">
+            @if (v.insufficientData) {
+              <span class="muted">Not enough driving in the window yet</span>
+            } @else if (v.topDrivers.length === 0) {
+              <span class="muted">Clean driving</span>
+            } @else {
+              @for (d of v.topDrivers; track d.feature; let last = $last) {
+                <span>{{ featureLabel(d.feature) }}</span>@if (!last) {<span class="sep">, </span>}
+              }
+            }
+          </td>
+          <td class="r num">{{ v.eventsLastHour }}</td>
+          <td class="r num">
+            @if (v.openAlerts > 0) {
+              <strong class="alerts">{{ v.openAlerts }}</strong>
+            } @else {
+              <span class="muted">0</span>
+            }
+          </td>
+          <td class="r num">{{ mph(v.speedMps) | number: '1.0-0' }} mph</td>
+          <td class="muted">{{ ago(v.lastSeen) }}</td>
+        </tr>
+      </ng-template>
+
+      <ng-template #emptymessage>
+        <tr>
+          <td colspan="7" class="empty">
+            @if (store.vehicles().length === 0) {
+              No trucks have reported yet. Send telematics to <code>POST /api/v1/telemetry</code>, or run
+              <code>tools/simulate_fleet.py</code>.
+            } @else {
+              No trucks match this filter.
+            }
+          </td>
+        </tr>
+      </ng-template>
+
+      <ng-template #loadingbody>
+        @for (i of [1, 2, 3, 4, 5]; track i) {
+          <tr>
+            <td colspan="7"><p-skeleton height="2rem" /></td>
+          </tr>
+        }
+      </ng-template>
+    </p-table>
+  </div>
+</section>

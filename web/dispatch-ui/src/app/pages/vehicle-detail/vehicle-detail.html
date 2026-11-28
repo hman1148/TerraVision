@@ -1,0 +1,125 @@
+<section class="page">
+  <a routerLink="/fleet" class="back"><i class="pi pi-arrow-left" aria-hidden="true"></i> Fleet</a>
+
+  @if (store.notFound()) {
+    <p-message severity="warn">This truck has not reported any data. Check the vehicle ID, or wait for its first telematics batch.</p-message>
+  } @else if (store.error()) {
+    <p-message severity="error">{{ store.error()! }}</p-message>
+  } @else if (store.loading() || !store.assessment()) {
+    <p-skeleton height="8rem" styleClass="mb" />
+    <p-skeleton height="20rem" />
+  } @else {
+    @let a = store.assessment()!;
+
+    <header class="hero">
+      <tv-score-plate [score]="a.score" [band]="a.band" size="lg" [insufficient]="a.insufficientData" />
+      <div class="who">
+        <h1>{{ a.vehicleId }}</h1>
+        <p class="muted">
+          Collision or near-miss likelihood {{ a.probability * 100 | number: '1.1-1' }}% on the current model,
+          as of {{ a.asOf | date: 'MMM d, HH:mm' }}.
+        </p>
+        @if (openAlerts().length) {
+          <p class="alert-line">
+            <i class="pi pi-bell" aria-hidden="true"></i>
+            <a routerLink="/alerts">{{ openAlerts().length }} open {{ openAlerts().length === 1 ? 'alert' : 'alerts' }}</a>
+          </p>
+        }
+      </div>
+      <dl class="facts">
+        @for (f of facts(); track f.label) {
+          <div>
+            <dt class="muted">{{ f.label }}</dt>
+            <dd class="num">{{ f.value }}</dd>
+          </div>
+        }
+      </dl>
+    </header>
+
+    <div class="grid">
+      <section class="panel why" aria-labelledby="whyTitle">
+        <h2 id="whyTitle">Why this score</h2>
+        <tv-drivers-list [drivers]="a.drivers" />
+        <p class="model muted">Model {{ a.modelVersion }}. Weights are not yet fitted to incident history.</p>
+      </section>
+
+      <section class="panel chart" aria-labelledby="trendTitle">
+        <h2 id="trendTitle">Score over the last 12 hours</h2>
+        @if (store.history().length > 1) {
+          <div class="chart-box">
+            <p-chart type="line" [data]="chartData()" [options]="chartOptions()" height="100%" />
+          </div>
+        } @else {
+          <p class="muted">The trend appears once there is more than 15 minutes of driving.</p>
+        }
+      </section>
+
+      <section class="panel map" aria-labelledby="routeTitle">
+        <h2 id="routeTitle">Route and events</h2>
+        <tv-fleet-map [track]="store.track()" [events]="store.currentEvents()" [fitKey]="vehicleId()" />
+      </section>
+
+      <section class="panel events" aria-labelledby="eventsTitle">
+        <h2 id="eventsTitle">Events</h2>
+        @if (store.currentEvents().length === 0) {
+          <p class="muted">No safety events in the last 24 hours.</p>
+        } @else {
+          <p-timeline [value]="store.currentEvents()" align="left" styleClass="tl">
+            <ng-template #marker let-e>
+              <span class="marker" [style.background]="meta[e.type].color" aria-hidden="true">
+                <i [class]="meta[e.type].icon"></i>
+              </span>
+            </ng-template>
+            <ng-template #content let-e>
+              <div class="ev">
+                <strong>{{ meta[e.type].label }}</strong>
+                <span class="num">{{ magnitude(e.type, e.magnitude) }}</span>
+                <span class="muted num">{{ e.timestamp | date: 'HH:mm:ss' }}</span>
+              </div>
+            </ng-template>
+          </p-timeline>
+        }
+      </section>
+
+      <section class="panel frames" aria-labelledby="framesTitle">
+        <h2 id="framesTitle">Dashcam</h2>
+        @if (store.frames().length === 0) {
+          <p class="muted">
+            No analysed frames yet. Frames appear here when the truck's camera sends images to
+            <code>/vehicles/{{ a.vehicleId }}/frames</code>.
+          </p>
+        } @else {
+          <ul class="thumbs">
+            @for (f of store.frames(); track f.id) {
+              <li>
+                <button type="button" (click)="openFrame(f)" [attr.aria-label]="'Open frame from ' + (f.capturedAt | date: 'HH:mm:ss')">
+                  <img [src]="api.frameImageUrl(f.id)" alt="" loading="lazy" />
+                  <span class="cap num">
+                    {{ f.capturedAt | date: 'HH:mm:ss' }}
+                    @if (f.observation.timeToCollisionS) {
+                      <span class="ttc">TTC {{ f.observation.timeToCollisionS | number: '1.1-1' }} s</span>
+                    }
+                  </span>
+                </button>
+              </li>
+            }
+          </ul>
+        }
+      </section>
+    </div>
+  }
+</section>
+
+<p-dialog
+  [visible]="selectedFrame() !== null"
+  (visibleChange)="!$event && selectedFrame.set(null)"
+  [modal]="true"
+  [dismissableMask]="true"
+  [style]="{ width: 'min(1200px, 96vw)' }"
+  header="Dashcam frame"
+>
+  @if (selectedFrame(); as f) {
+    <tv-frame-viewer [frame]="f" />
+    <p class="open-page"><a [routerLink]="['/frames', f.id]">Open on its own page</a></p>
+  }
+</p-dialog>

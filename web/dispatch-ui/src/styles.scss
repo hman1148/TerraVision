@@ -1,0 +1,123 @@
+@use '@fontsource-variable/overpass';
+
+@layer base, primeng, app;
+
+@import 'primeicons/primeicons.css';
+@import 'leaflet/dist/leaflet.css';
+
+@layer base {
+  :root {
+    --tv-font: 'Overpass Variable', 'Overpass', system-ui, sans-serif;
+    --tv-critical: #e5484d;
+    --tv-high: #f2b705;
+    --tv-moderate: #7a9cc6;
+    --tv-low: #7c8794;
+
+    --tv-bg: var(--p-surface-50);
+    --tv-panel: #ffffff;
+    --tv-line: var(--p-surface-200);
+    --tv-text: var(--p-surface-900);
+    --tv-muted: var(--p-surface-500);
+
+    --tv-step--1: 0.8125rem;
+    --tv-step-0: 0.9375rem;
+    --tv-step-1: 1.125rem;
+    --tv-step-2: 1.5rem;
+    --tv-step-3: 2.25rem;
+    --tv-step-4: 3.5rem;
+  }
+
+  :root.app-dark {
+    --tv-bg: var(--p-surface-900);
+    --tv-panel: var(--p-surface-800);
+    --tv-line: var(--p-surface-700);
+    --tv-text: var(--p-surface-100);
+    --tv-muted: var(--p-surface-400);
+    color-scheme: dark;
+  }
+
+  html,
+  body {
+    margin: 0;
+    height: 100%;
+    background: var(--tv-bg);
+    color: var(--tv-text);
+    font-family: var(--tv-font);
+    font-size: var(--tv-step-0);
+    line-height: 1.45;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  h1,
+  h2,
+  h3 {
+    margin: 0;
+    font-weight: 700;
+    line-height: 1.15;
+    letter-spacing: -0.01em;
+  }
+
+  a {
+    color: var(--p-primary-color);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--p-primary-color);
+    outline-offset: 2px;
+  }
+}
+
+@layer app {
+  /* Every number on screen lines up in columns. */
+  .num {
+    font-variant-numeric: tabular-nums;
+  }
+
+  .muted {
+    color: var(--tv-muted);
+  }
+
+  .panel {
+    background: var(--tv-panel);
+    border: 1px solid var(--tv-line);
+    border-radius: 6px;
+  }
+
+  .page {
+    padding: 1.5rem clamp(1rem, 3vw, 2.5rem) 3rem;
+    max-width: 1500px;
+    margin: 0 auto;
+    box-sizing: border-box;
+  }
+
+  .p-component,
+  .p-datatable,
+  .p-tag,
+  .p-button {
+    font-family: var(--tv-font);
+  }
+
+  .leaflet-container {
+    font-family: var(--tv-font);
+    background: var(--tv-bg);
+  }
+
+  .app-dark .leaflet-tile-pane {
+    filter: grayscale(0.6) invert(1) hue-rotate(180deg) brightness(0.9) contrast(0.9);
+  }
+
+  .leaflet-popup-content-wrapper,
+  .leaflet-popup-tip {
+    background: var(--tv-panel);
+    color: var(--tv-text);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+}

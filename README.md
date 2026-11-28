@@ -8,7 +8,9 @@ acceleration, heading, posted limits) fused with **computer vision** on road-fac
 |---|---|---|
 | `vision-service/` | C++17, CUDA, TensorRT, OpenCV, gRPC | YOLO object detection, ego-lane logic, per-vehicle tracking, monocular distance + TTC |
 | `backend/` | .NET 8, ASP.NET Core minimal APIs | Telematics ingestion, safety-event detection, rolling features, explainable risk model, alerts, REST API |
+| `web/dispatch-ui/` | Angular 22 (zoneless), NgRx SignalStore, PrimeNG 22, Leaflet, SignalR | Dispatcher UI: fleet board, truck detail, event map, dashcam viewer, alerts, notification inbox |
 | `proto/` | Protocol Buffers | The single contract both sides are generated from |
+| `schemas/` | JSON Schema | Kafka message contracts (`dispatch.notification` v1) |
 
 ```mermaid
 flowchart LR
@@ -102,6 +104,72 @@ python3 tools/simulate_fleet.py --api http://localhost:5080 --trucks 6 --minutes
 For a CPU-only host, set `VISION_DOCKERFILE=Dockerfile.cpu MODEL_FILE=yolo.onnx` and remove the
 `deploy:` GPU reservation from `docker-compose.yml`.
 
+## Dispatcher UI (`web/dispatch-ui`)
+
+```bash
+cd web/dispatch-ui
+npm ci
+npm start                     # http://localhost:4200, proxies /api and /hubs to the API on :5080
+npx ng build --define "PRIMEUI_LICENSE='your-key'"   # production build
+```
+
+| Screen | What it answers |
+|---|---|
+| **Fleet** (`/fleet`) | Which trucks need attention now? Trucks ranked by score, with a road-sign score plate, the top reasons, events in the last hour, open alerts. Low-risk rows are deliberately muted. |
+| **Truck** (`/vehicles/:id`) | Why is this truck risky? Ranked drivers, a 12 h score trend, route and events on a map, an event timeline, recent dashcam frames. |
+| **Map** (`/map`) | Where is it happening? Trucks coloured by band, events by type, filters by type and time window. |
+| **Dashcam frame** (dialog, or `/frames/:id`) | What did the camera see? YOLO boxes over the frame (lead vehicle amber, pedestrian/cyclist in lane red), with TTC, following distance, gap and speed beside it. |
+| **Alerts** (`/alerts`) | Escalations into High/Critical, acknowledged with a name and a note. |
+| **Notifications** (inbox in the top bar) | Messages published to Kafka by other services (weather, HOS, road closures). Critical ones also toast. |
+
+State lives in NgRx SignalStores: `FleetStore`, `AlertsStore`, `EventsStore` and `NotificationsStore` are app-wide and
+patched live from SignalR (`/hubs/fleet`). `VehicleDetailStore` is scoped to the truck page and refreshes (debounced)
+when that truck changes. After a reconnect, every store reloads anything missed.
+
+> **PrimeNG 22 needs a PrimeUI license key.** It's free under the Community license for organizations under $1M
+> revenue with fewer than 5 developers (see https://primeui.dev/licenses), otherwise a paid per-developer license.
+> Without a key the app shows an "Invalid PrimeUI License" notice. Pass the key at build time
+> (`--define "PRIMEUI_LICENSE='…'"`, or `--build-arg PRIMEUI_LICENSE=…` for the API image). Don't commit it.
+
+Map tiles come from openstreetmap.org, which is fine for development. For production use, pick a tile provider
+whose terms cover your traffic.
+
+## Dispatcher notifications over Kafka
+
+Any service can notify dispatchers by publishing to **`terravision.notifications`**. The message uses the same envelope
+as the rest of the platform (schema: `schemas/dispatch.notification.v1.schema.json`):
+
+```json
+{
+  "event_id": "7f3c…",
+  "event_type": "dispatch.notification",
+  "schema_version": 1,
+  "produced_at": "2026-11-27T19:30:00Z",
+  "producer": "weather-agent",
+  "payload": {
+    "title": "Black ice reported on I-80 near Evanston",
+    "body": "Two fleet trucks braked hard within 4 minutes at mile 6, westbound.",
+    "severity": "critical",
+    "category": "weather",
+    "vehicle_id": "truck-101",
+    "link": "/vehicles/truck-101"
+  }
+}
+```
+
+The API consumes the topic (Confluent.Kafka; `Terravision:Kafka:BootstrapServers`) and validates each message. It
+dedupes on `event_id` (at-least-once delivery, idempotent handling), stores the message in the inbox and pushes it to
+every open UI over SignalR. Invalid messages go to `terravision.notifications.dlq` with the reason in a `tv-error` header.
+Offsets are committed only after handling. By default each API instance uses its own consumer group, so every instance's
+dispatchers see every message; with a SignalR backplane, set one shared `GroupId`. `POST /api/v1/notifications` accepts
+the same envelope for producers without Kafka access.
+
+```bash
+docker compose up -d kafka kafka-init api
+python3 tools/send_notification.py --title "Ice on I-80 near Evanston" --severity critical --vehicle truck-101 \
+  | docker compose exec -T kafka /opt/kafka/bin/kafka-console-producer.sh --bootstrap-server kafka:9092 --topic terravision.notifications
+```
+
 ## API
 
 | Method | Path | Body / query |
@@ -112,6 +180,15 @@ For a CPU-only host, set `VISION_DOCKERFILE=Dockerfile.cpu MODEL_FILE=yolo.onnx`
 | GET | `/api/v1/vehicles/{id}/risk` | current `RiskAssessment` with drivers and features |
 | GET | `/api/v1/vehicles/{id}/events?since=` | safety events, newest first |
 | GET | `/api/v1/fleet/risk?top=25` | fleet ranked by score |
+| POST | `/api/v1/vehicles/{id}/frames/analyzed` | multipart: `image` + `analysis` JSON, for frames already analysed on an in-cab GPU |
+| GET | `/api/v1/fleet/overview` | one summary row per truck (score, position, open alerts, events in the last hour) |
+| GET | `/api/v1/vehicles/{id}/history?hours=12&stepMinutes=15` | score timeline, recomputed from stored data |
+| GET | `/api/v1/vehicles/{id}/track?stepSeconds=30` | downsampled route |
+| GET | `/api/v1/events?since=&limit=` | fleet-wide events for the map |
+| GET | `/api/v1/vehicles/{id}/frames`, `/api/v1/frames/{id}`, `/api/v1/frames/{id}/image` | analysed dashcam frames (latest 25 per truck) |
+| GET / POST | `/api/v1/alerts`, `/api/v1/alerts/{id}/acknowledge` | alert list; acknowledge with `{ user, note }` |
+| GET / POST | `/api/v1/notifications`, `/{id}/read`, `/read-all` | dispatcher inbox; POST the Kafka envelope to send |
+| WS | `/hubs/fleet` | SignalR: `assessmentUpdated`, `eventsDetected`, `alertRaised`, `alertUpdated`, `frameAnalyzed`, `notificationReceived`, `notificationsRead` |
 | GET | `/health` | liveness + whether vision is configured |
 
 ## Design notes
@@ -139,9 +216,13 @@ For a CPU-only host, set `VISION_DOCKERFILE=Dockerfile.cpu MODEL_FILE=yolo.onnx`
 | gRPC server: health, in-band error on bad image, fail-fast warm-up | ✅ |
 | TensorRT backend | ⚠️ written against the TensorRT 10 API, **not compiled**: TensorRT unavailable on the build host |
 | .NET Domain/Application/Api build (warnings as errors) | ✅ |
-| .NET tests: detector, features, model, service | ✅ 22 pass (run against a minimal xUnit stand-in; NuGet was unreachable) |
 | API end to end over HTTP with `tools/simulate_fleet.py` | ✅ risky trucks → Critical with alerts, normal → Low |
-| `Terravision.Infrastructure.Vision` (gRPC client) + real xUnit runner | ⚠️ **not compiled**: needs NuGet packages |
+| `Terravision.Infrastructure.Vision` (gRPC client), `Terravision.Infrastructure.Kafka` (consumer) + real xUnit runner | ⚠️ **not compiled**: need NuGet packages |
+| .NET tests incl. history, track, alert book, notification validation/dedupe/expiry/inbox | ✅ 31 pass (xUnit stand-in) |
+| Angular production build | ✅ no errors or warnings |
+| UI against the live API in headless Chrome: all screens, frame overlay with real YOLO11n detections, acknowledge flow, notification inbox, day/night | ✅ no console errors |
+| Notifications via REST: accept, duplicate ignored, unsafe link rejected, SignalR push | ✅ |
+| Kafka consumer against a real broker | ⚠️ not run: no Kafka broker or NuGet here; it shares its handler with the tested REST path |
 | Docker images | ⚠️ not built |
 
 ## Next steps
