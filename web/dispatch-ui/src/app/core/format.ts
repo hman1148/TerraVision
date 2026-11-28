@@ -4,6 +4,21 @@ type TagSeverity = 'success' | 'secondary' | 'info' | 'warn' | 'danger' | 'contr
 
 export const BANDS: RiskBand[] = ['Critical', 'High', 'Moderate', 'Low'];
 
+/** What each risk band asks the dispatcher to do, in everyday words. */
+export const BAND_ACTION: Record<RiskBand, string> = {
+  Critical: 'Act now',
+  High: 'Check soon',
+  Moderate: 'Keep an eye on',
+  Low: 'OK',
+};
+
+export const BAND_HINT: Record<RiskBand, string> = {
+  Critical: 'Very likely to have a crash or near miss. Call the driver now.',
+  High: 'Driving is getting risky. Check in with the driver soon.',
+  Moderate: 'Some risky driving. No action needed yet.',
+  Low: 'Driving safely. Nothing to do.',
+};
+
 export function bandSeverity(band: RiskBand | null | undefined): TagSeverity {
   switch (band) {
     case 'Critical':
@@ -41,7 +56,7 @@ export const EVENT_META: Record<SafetyEventType, EventMeta> = {
   HarshCornering: { label: 'Harsh cornering', icon: 'pi pi-replay', color: '#d946ef', unit: 'm/s²' },
   Speeding: { label: 'Speeding', icon: 'pi pi-gauge', color: '#f5a524', unit: 'mph over' },
   Tailgating: { label: 'Tailgating', icon: 'pi pi-arrows-h', color: '#3b82f6', unit: 's headway' },
-  ForwardCollisionRisk: { label: 'Forward collision risk', icon: 'pi pi-exclamation-triangle', color: '#dc2626', unit: 's TTC' },
+  ForwardCollisionRisk: { label: 'Near miss with vehicle ahead', icon: 'pi pi-exclamation-triangle', color: '#dc2626', unit: 's TTC' },
   VulnerableRoadUserInPath: { label: 'Pedestrian / cyclist in path', icon: 'pi pi-user', color: '#14b8a6', unit: 'mph' },
 };
 
@@ -60,9 +75,9 @@ export function eventMagnitude(type: SafetyEventType, magnitude: number): string
     case 'Speeding':
       return `+${(magnitude * MPS_TO_MPH).toFixed(0)} mph`;
     case 'Tailgating':
-      return `${magnitude.toFixed(1)} s headway`;
+      return `${magnitude.toFixed(1)} s behind the vehicle ahead`;
     case 'ForwardCollisionRisk':
-      return `${magnitude.toFixed(1)} s TTC`;
+      return `${magnitude.toFixed(1)} s from impact`;
     case 'VulnerableRoadUserInPath':
       return `at ${(magnitude * MPS_TO_MPH).toFixed(0)} mph`;
   }
@@ -80,11 +95,11 @@ export const FEATURE_META: Record<string, FeatureMeta> = {
   harsh_accels_per_100km: { label: 'Harsh acceleration', format: (v) => `${v.toFixed(1)} / 100 km` },
   harsh_corners_per_100km: { label: 'Harsh cornering', format: (v) => `${v.toFixed(1)} / 100 km` },
   speeding_fraction: { label: 'Time speeding', format: pct },
-  speed_stddev_mps: { label: 'Speed variability', format: (v) => `±${(v * MPS_TO_MPH).toFixed(1)} mph` },
+  speed_stddev_mps: { label: 'Uneven speed', format: (v) => `±${(v * MPS_TO_MPH).toFixed(1)} mph` },
   tailgating_fraction: { label: 'Time tailgating', format: pct },
-  forward_collision_risks_per_hour: { label: 'Forward collision risks', format: (v) => `${v.toFixed(1)} / h` },
-  min_time_to_collision_s: { label: 'Closest time-to-collision', format: (v) => `${v.toFixed(1)} s` },
-  vru_events_per_hour: { label: 'Pedestrians / cyclists in path', format: (v) => `${v.toFixed(1)} / h` },
+  forward_collision_risks_per_hour: { label: 'Near misses with vehicle ahead', format: (v) => `${v.toFixed(1)} per hour` },
+  min_time_to_collision_s: { label: 'Closest call', format: (v) => `${v.toFixed(1)} s from impact` },
+  vru_events_per_hour: { label: 'Pedestrians / cyclists in path', format: (v) => `${v.toFixed(1)} per hour` },
   continuous_driving_hours: { label: 'Driving without a break', format: (v) => `${v.toFixed(1)} h` },
   night_fraction: { label: 'Night driving', format: pct },
 };

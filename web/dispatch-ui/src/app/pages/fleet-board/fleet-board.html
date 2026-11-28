@@ -1,42 +1,58 @@
 <section class="page">
   <header class="head">
-    <div>
-      <h1>{{ headline() }}</h1>
-      <p class="muted">
-        Ranked by predicted collision risk over the last 12 hours of driving.
-        @if (store.openAlerts() > 0) {
-          <a routerLink="/alerts">{{ store.openAlerts() }} open alerts</a>.
-        }
-      </p>
-    </div>
+    <h1>{{ headline() }}</h1>
+    <p class="muted">
+      Trucks that need you most are at the top. Click a truck to see what is happening.
+      @if (store.openAlerts() > 0) {
+        <a routerLink="/alerts">See {{ store.openAlerts() }} open {{ store.openAlerts() === 1 ? 'alert' : 'alerts' }}</a>.
+      }
+    </p>
   </header>
 
+  <div class="levels" role="group" aria-label="Show trucks by status">
+    @for (l of levels(); track l.band) {
+      <button
+        type="button"
+        [class]="'level band-' + l.band.toLowerCase()"
+        [class.selected]="store.bandFilter() === l.band"
+        [attr.aria-pressed]="store.bandFilter() === l.band"
+        (click)="toggleBand(l.band)"
+      >
+        <span class="level-top">
+          <span class="swatch" aria-hidden="true"></span>
+          <span class="level-name">{{ l.action }}</span>
+          <span class="level-count num">{{ l.count }}</span>
+        </span>
+        <span class="level-hint">{{ l.hint }}</span>
+      </button>
+    }
+  </div>
+
   <div class="filters">
-    <p-selectbutton
-      [options]="bandOptions()"
-      [ngModel]="store.bandFilter()"
-      (ngModelChange)="setBand($event)"
-      optionLabel="label"
-      optionValue="value"
-      [allowEmpty]="false"
-      ariaLabelledBy="bandFilterLabel"
-    />
-    <span id="bandFilterLabel" class="sr-only">Filter by risk band</span>
     <p-iconfield>
       <p-inputicon class="pi pi-search" />
       <input
         pInputText
         type="search"
-        placeholder="Find a truck"
-        aria-label="Find a truck"
+        placeholder="Find a truck by number"
+        aria-label="Find a truck by number"
         [ngModel]="store.search()"
         (ngModelChange)="store.setSearch($event)"
       />
     </p-iconfield>
+    @if (store.bandFilter() !== 'All') {
+      <p-button
+        [label]="'Show all ' + store.vehicles().length + ' trucks'"
+        icon="pi pi-times"
+        severity="secondary"
+        [outlined]="true"
+        (onClick)="setBand('All')"
+      />
+    }
   </div>
 
   @if (store.error()) {
-    <p-message severity="error">{{ store.error()! }}</p-message>
+    <p-message severity="error">We couldn't load your trucks. Check your connection and try again.</p-message>
     <p-button label="Try again" icon="pi pi-refresh" [text]="true" (onClick)="store.load()" />
   }
 
@@ -46,18 +62,18 @@
       dataKey="vehicleId"
       [rowHover]="true"
       [loading]="store.loading() && store.vehicles().length === 0"
-      [tableStyle]="{ 'min-width': '56rem' }"
+      [tableStyle]="{ 'min-width': '50rem' }"
       [scrollable]="true"
     >
       <ng-template #header>
         <tr>
-          <th scope="col" style="width: 5rem">Risk</th>
+          <th scope="col" style="width: 12rem">Status</th>
           <th scope="col" pSortableColumn="vehicleId">Truck <p-sorticon field="vehicleId" /></th>
-          <th scope="col">Why</th>
-          <th scope="col" pSortableColumn="eventsLastHour" class="r">Events, last hour <p-sorticon field="eventsLastHour" /></th>
-          <th scope="col" pSortableColumn="openAlerts" class="r">Open alerts <p-sorticon field="openAlerts" /></th>
+          <th scope="col">What's going on</th>
+          <th scope="col" pSortableColumn="openAlerts" class="r">Alerts <p-sorticon field="openAlerts" /></th>
           <th scope="col" class="r">Speed</th>
-          <th scope="col" pSortableColumn="lastSeen">Last report <p-sorticon field="lastSeen" /></th>
+          <th scope="col" pSortableColumn="lastSeen">Last update <p-sorticon field="lastSeen" /></th>
+          <th scope="col"><span class="sr-only">Open</span></th>
         </tr>
       </ng-template>
 
@@ -68,31 +84,36 @@
           tabindex="0"
           (click)="open(v)"
           (keydown.enter)="open(v)"
-          [attr.aria-label]="'Open ' + v.vehicleId"
+          [attr.aria-label]="'Open truck ' + v.vehicleId"
         >
-          <td><tv-score-plate [score]="v.score" [band]="v.band" [insufficient]="v.insufficientData" /></td>
+          <td>
+            <span class="status">
+              <tv-score-plate [score]="v.score" [band]="v.band" [insufficient]="v.insufficientData" />
+              <span class="status-text">{{ v.insufficientData ? 'Waiting for data' : action[v.band] }}</span>
+            </span>
+          </td>
           <td class="truck">{{ v.vehicleId }}</td>
           <td class="why">
             @if (v.insufficientData) {
-              <span class="muted">Not enough driving in the window yet</span>
+              <span class="muted">Not enough driving yet to tell</span>
             } @else if (v.topDrivers.length === 0) {
-              <span class="muted">Clean driving</span>
+              <span class="muted">Driving safely</span>
             } @else {
               @for (d of v.topDrivers; track d.feature; let last = $last) {
                 <span>{{ featureLabel(d.feature) }}</span>@if (!last) {<span class="sep">, </span>}
               }
             }
           </td>
-          <td class="r num">{{ v.eventsLastHour }}</td>
           <td class="r num">
             @if (v.openAlerts > 0) {
               <strong class="alerts">{{ v.openAlerts }}</strong>
             } @else {
-              <span class="muted">0</span>
+              <span class="muted">None</span>
             }
           </td>
           <td class="r num">{{ mph(v.speedMps) | number: '1.0-0' }} mph</td>
           <td class="muted">{{ ago(v.lastSeen) }}</td>
+          <td class="go"><span class="go-link">View <i class="pi pi-chevron-right" aria-hidden="true"></i></span></td>
         </tr>
       </ng-template>
 
@@ -100,10 +121,9 @@
         <tr>
           <td colspan="7" class="empty">
             @if (store.vehicles().length === 0) {
-              No trucks have reported yet. Send telematics to <code>POST /api/v1/telemetry</code>, or run
-              <code>tools/simulate_fleet.py</code>.
+              No trucks are reporting yet. They will show up here automatically once they are on the road.
             } @else {
-              No trucks match this filter.
+              No trucks match. <button type="button" class="linkish" (click)="clearFilters()">Show all trucks</button>
             }
           </td>
         </tr>

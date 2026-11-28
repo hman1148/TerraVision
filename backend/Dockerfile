@@ -22,6 +22,7 @@ FROM mcr.microsoft.com/dotnet/aspnet:8.0
 WORKDIR /app
 COPY --from=build /app .
 COPY --from=ui /ui/dist/dispatch-ui/browser ./wwwroot
+RUN mkdir -p /app/data && chown app:app /app/data
 ENV ASPNETCORE_URLS=http://+:8080
 EXPOSE 8080
 USER app

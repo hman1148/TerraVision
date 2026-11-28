@@ -78,12 +78,15 @@ services:
     build:
       context: .
       dockerfile: backend/Dockerfile
+    volumes:
+      - api-data:/app/data
     environment:
       Terravision__Vision__Endpoint: http://vision:50051
       Terravision__Scenario__Endpoint: http://scenario:8090
       Terravision__Kafka__BootstrapServers: kafka:9092
       Terravision__Kafka__Topic: terravision.notifications
       Terravision__Risk__ScoringIntervalSeconds: "60"
+      Terravision__Weather__Enabled: "${WEATHER_ENABLED:-false}"
     ports:
       - "5080:8080"
     depends_on:
@@ -95,4 +98,5 @@ services:
         condition: service_started
 
 volumes:
+  api-data:
   scenario-renders:

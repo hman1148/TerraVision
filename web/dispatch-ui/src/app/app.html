@@ -6,22 +6,7 @@
 
   <nav aria-label="Main">
     <a routerLink="/fleet" routerLinkActive="active" ariaCurrentWhenActive="page">
-      <i class="pi pi-truck" aria-hidden="true"></i> Fleet
-    </a>
-    <a routerLink="/road-ahead" routerLinkActive="active" ariaCurrentWhenActive="page">
-      <i class="pi pi-sort-amount-down" aria-hidden="true"></i> Road ahead
-    </a>
-    <a routerLink="/trips" routerLinkActive="active" ariaCurrentWhenActive="page">
-      <i class="pi pi-map-marker" aria-hidden="true"></i> Trips
-    </a>
-    <a routerLink="/cases" routerLinkActive="active" ariaCurrentWhenActive="page">
-      <i class="pi pi-folder-open" aria-hidden="true"></i> Cases
-    </a>
-    <a routerLink="/map" routerLinkActive="active" ariaCurrentWhenActive="page">
-      <i class="pi pi-map" aria-hidden="true"></i> Map
-    </a>
-    <a routerLink="/scenarios" routerLinkActive="active" ariaCurrentWhenActive="page">
-      <i class="pi pi-box" aria-hidden="true"></i> Scenarios
+      <i class="pi pi-truck" aria-hidden="true"></i> Trucks
     </a>
     <a routerLink="/alerts" routerLinkActive="active" ariaCurrentWhenActive="page">
       <i class="pi pi-bell" aria-hidden="true"></i> Alerts
@@ -29,15 +14,36 @@
         <p-badge [value]="alerts.openCount()" severity="danger" [attr.aria-label]="alerts.openCount() + ' open alerts'" />
       }
     </a>
+    <a routerLink="/trips" routerLinkActive="active" ariaCurrentWhenActive="page">
+      <i class="pi pi-directions" aria-hidden="true"></i> Plan a trip
+    </a>
+    <a routerLink="/map" routerLinkActive="active" ariaCurrentWhenActive="page">
+      <i class="pi pi-map" aria-hidden="true"></i> Map
+    </a>
+    <button
+      type="button"
+      class="more"
+      [class.active]="moreActive()"
+      (click)="moreMenu.toggle($event)"
+      aria-haspopup="menu"
+      aria-controls="moreTools"
+    >
+      More tools <i class="pi pi-chevron-down" aria-hidden="true"></i>
+    </button>
+    <p-menu #moreMenu id="moreTools" [model]="moreTools" [popup]="true" appendTo="body" styleClass="tv-more-menu">
+      <ng-template #item let-item>
+        <a [routerLink]="item.routerLink" class="more-item">
+          <i [class]="item.icon" aria-hidden="true"></i>
+          <span>
+            <strong>{{ item.label }}</strong>
+            <small>{{ item.title }}</small>
+          </span>
+        </a>
+      </ng-template>
+    </p-menu>
   </nav>
 
   <div class="tools">
-    <a routerLink="/calibration" routerLinkActive="active" class="tool-link" pTooltip="Calibration" tooltipPosition="bottom" aria-label="Calibration">
-      <i class="pi pi-chart-scatter" aria-hidden="true"></i>
-    </a>
-    <a routerLink="/integrations" routerLinkActive="active" class="tool-link" pTooltip="Telematics sources" tooltipPosition="bottom" aria-label="Telematics sources">
-      <i class="pi pi-link" aria-hidden="true"></i>
-    </a>
     <span class="status" [class]="'status ' + hub.status()" role="status">
       <span class="dot" aria-hidden="true"></span>{{ statusLabel() }}
     </span>
@@ -46,11 +52,10 @@
       class="inbox"
       [class.critical]="notifications.unreadCritical() > 0"
       (click)="notifications.setPanelOpen(true)"
-      [attr.aria-label]="'Notifications, ' + notifications.unreadCount() + ' unread'"
-      pTooltip="Notifications"
-      tooltipPosition="bottom"
+      [attr.aria-label]="'Messages, ' + notifications.unreadCount() + ' unread'"
     >
       <i class="pi pi-inbox" aria-hidden="true"></i>
+      <span class="inbox-label">Messages</span>
       @if (notifications.unreadCount() > 0) {
         <span class="count num">{{ notifications.unreadCount() > 99 ? '99+' : notifications.unreadCount() }}</span>
       }

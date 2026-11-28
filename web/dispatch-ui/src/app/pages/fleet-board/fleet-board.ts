@@ -7,11 +7,10 @@ import { IconFieldModule } from 'primeng/iconfield';
 import { InputIconModule } from 'primeng/inputicon';
 import { InputTextModule } from 'primeng/inputtext';
 import { MessageModule } from 'primeng/message';
-import { SelectButtonModule } from 'primeng/selectbutton';
 import { SkeletonModule } from 'primeng/skeleton';
 import { TableModule } from 'primeng/table';
 
-import { ago, featureLabel, mph } from '../../core/format';
+import { BAND_ACTION, BAND_HINT, BANDS, ago, featureLabel, mph } from '../../core/format';
 import { FleetVehicleSummary, RiskBand } from '../../core/models';
 import { ScorePlate } from '../../shared/score-plate';
 import { FleetStore } from '../../state/fleet.store';
@@ -28,7 +27,6 @@ import { FleetStore } from '../../state/fleet.store';
     InputIconModule,
     InputTextModule,
     MessageModule,
-    SelectButtonModule,
     SkeletonModule,
     TableModule,
     ScorePlate,
@@ -40,15 +38,11 @@ export class FleetBoard {
   protected readonly store = inject(FleetStore);
   private readonly router = inject(Router);
 
-  protected readonly bandOptions = computed(() => {
+  protected readonly action = BAND_ACTION;
+
+  protected readonly levels = computed(() => {
     const c = this.store.bandCounts();
-    return [
-      { label: `All ${this.store.vehicles().length}`, value: 'All' },
-      { label: `Critical ${c.Critical}`, value: 'Critical' },
-      { label: `High ${c.High}`, value: 'High' },
-      { label: `Moderate ${c.Moderate}`, value: 'Moderate' },
-      { label: `Low ${c.Low}`, value: 'Low' },
-    ];
+    return BANDS.map((band) => ({ band, action: BAND_ACTION[band], hint: BAND_HINT[band], count: c[band] }));
   });
 
   /** One plain sentence instead of a row of KPI tiles. */
@@ -56,20 +50,28 @@ export class FleetBoard {
     const c = this.store.bandCounts();
     const n = this.store.vehicles().length;
     if (n === 0) return 'No trucks are reporting yet.';
-    const urgent = c.Critical + c.High;
-    if (urgent === 0) return `All ${n} trucks are at low or moderate risk.`;
+    if (c.Critical + c.High === 0) return `All ${n} trucks look fine right now.`;
     const parts = [];
-    if (c.Critical) parts.push(`${c.Critical} critical`);
-    if (c.High) parts.push(`${c.High} high`);
-    return `${urgent} of ${n} trucks need attention: ${parts.join(' and ')}.`;
+    if (c.Critical) parts.push(`${c.Critical} ${c.Critical === 1 ? 'needs' : 'need'} you now`);
+    if (c.High) parts.push(`${c.High} should be checked soon`);
+    return `${c.Critical + c.High} of ${n} trucks need attention: ${parts.join(', ')}.`;
   });
 
   protected readonly mph = mph;
   protected readonly ago = ago;
   protected readonly featureLabel = featureLabel;
 
-  protected setBand(value: RiskBand | 'All' | null): void {
-    this.store.setBandFilter(value ?? 'All');
+  protected setBand(value: RiskBand | 'All'): void {
+    this.store.setBandFilter(value);
+  }
+
+  protected toggleBand(band: RiskBand): void {
+    this.setBand(this.store.bandFilter() === band ? 'All' : band);
+  }
+
+  protected clearFilters(): void {
+    this.store.setBandFilter('All');
+    this.store.setSearch('');
   }
 
   protected open(v: FleetVehicleSummary): void {

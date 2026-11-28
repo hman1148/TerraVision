@@ -15,7 +15,7 @@ h1 {
   display: flex;
   flex-wrap: wrap;
   gap: 0.75rem;
-  justify-content: space-between;
+  align-items: center;
   margin-bottom: 1rem;
 }
 
@@ -75,4 +75,105 @@ h1 {
   height: 1px;
   overflow: hidden;
   clip: rect(0 0 0 0);
+}
+
+.levels {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+}
+
+.level {
+  --face: var(--tv-low);
+  display: grid;
+  gap: 0.35rem;
+  padding: 0.9rem 1rem;
+  text-align: left;
+  font: inherit;
+  color: var(--tv-text);
+  background: var(--tv-panel);
+  border: 1px solid var(--tv-line);
+  border-left: 6px solid var(--face);
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.level:hover {
+  border-color: var(--face);
+}
+
+.level.selected {
+  border-color: var(--face);
+  box-shadow: 0 0 0 2px var(--face);
+}
+
+.level.band-critical {
+  --face: var(--tv-critical);
+}
+.level.band-high {
+  --face: var(--tv-high);
+}
+.level.band-moderate {
+  --face: var(--tv-moderate);
+}
+
+.level-top {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.swatch {
+  width: 0.8rem;
+  height: 0.8rem;
+  border-radius: 50%;
+  background: var(--face);
+}
+
+.level-name {
+  font-weight: 700;
+  font-size: var(--tv-step-1);
+}
+
+.level-count {
+  margin-left: auto;
+  font-size: var(--tv-step-2);
+  font-weight: 800;
+}
+
+.level-hint {
+  color: var(--tv-muted);
+  font-size: var(--tv-step--1);
+}
+
+.status {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.status-text {
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.go {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.go-link {
+  color: var(--p-primary-color);
+  font-weight: 600;
+}
+
+.linkish {
+  border: 0;
+  background: none;
+  padding: 0;
+  font: inherit;
+  color: var(--p-primary-color);
+  text-decoration: underline;
+  cursor: pointer;
 }

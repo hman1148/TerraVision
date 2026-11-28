@@ -1,5 +1,6 @@
 import { ChangeDetectionStrategy, Component, input } from '@angular/core';
 
+import { BAND_ACTION } from '../core/format';
 import { RiskBand } from '../core/models';
 
 /**
@@ -12,12 +13,12 @@ import { RiskBand } from '../core/models';
   template: `
     <span
       [class]="'plate band-' + band().toLowerCase() + ' size-' + size()"
-      [attr.aria-label]="'Risk score ' + score() + ', ' + band()"
+      [attr.aria-label]="insufficient() ? 'Not enough driving yet' : action[band()] + ', risk ' + score() + ' out of 100'"
       role="img"
     >
       <span class="value num">{{ insufficient() ? '–' : score() }}</span>
       @if (size() === 'lg') {
-        <span class="band">{{ insufficient() ? 'Not enough driving yet' : band() + ' risk' }}</span>
+        <span class="band">{{ insufficient() ? 'Not enough driving yet' : action[band()] }}</span>
       }
     </span>
   `,
@@ -78,8 +79,8 @@ import { RiskBand } from '../core/models';
       letter-spacing: -0.02em;
     }
     .band {
-      font-size: var(--tv-step--1);
-      font-weight: 600;
+      font-size: var(--tv-step-0);
+      font-weight: 700;
     }
   `,
 })
@@ -88,4 +89,5 @@ export class ScorePlate {
   readonly band = input.required<RiskBand>();
   readonly size = input<'sm' | 'lg'>('sm');
   readonly insufficient = input(false);
+  protected readonly action = BAND_ACTION;
 }

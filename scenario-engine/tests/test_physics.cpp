@@ -6,6 +6,7 @@
 #include "tv/scenario/dataset.hpp"
 #include "tv/scenario/physics.hpp"
 #include "tv/scenario/scene.hpp"
+#include "tv/scenario/scenario_json.hpp"
 
 using namespace tv::scenario;
 
@@ -36,6 +37,20 @@ const MechanismScore& find(const ScenarioResult& r, IncidentType t) {
 }
 
 }  // namespace
+
+TEST(WeatherIntegration, TypedConditionsFromBackendAffectPhysicsAndKeepMissingDefaults) {
+    Scene scene;
+    scene.id = "weather-contract";
+    scene.road = flat();
+    scene.defaults.conditions.visibilityM = 9000;
+    const auto dry = parseRequest({{"conditions", {{"surface", "dry"}}}}, scene);
+    const auto ice = parseRequest({{"conditions", {{"surface", "ice"}, {"visibilityM", 500}, {"night", true}}}}, scene);
+    EXPECT_DOUBLE_EQ(dry.input.conditions.visibilityM, 9000);
+    EXPECT_EQ(ice.input.conditions.surface, Surface::Ice);
+    EXPECT_DOUBLE_EQ(ice.input.conditions.visibilityM, 500);
+    EXPECT_TRUE(ice.input.conditions.night);
+    EXPECT_LT(brakingDecel(ice.input, 0), brakingDecel(dry.input, 0));
+}
 
 TEST(Road, AlignmentArcHasRequestedRadius) {
     const Road r = curve(250, 60);

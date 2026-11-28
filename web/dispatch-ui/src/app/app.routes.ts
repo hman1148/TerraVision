@@ -4,7 +4,7 @@ export const routes: Routes = [
   { path: '', pathMatch: 'full', redirectTo: 'fleet' },
   {
     path: 'fleet',
-    title: 'Fleet risk | TerraVision',
+    title: 'Trucks | TerraVision',
     loadComponent: () => import('./pages/fleet-board/fleet-board').then((m) => m.FleetBoard),
   },
   {
@@ -14,7 +14,7 @@ export const routes: Routes = [
   },
   {
     path: 'road-ahead',
-    title: 'Road ahead | TerraVision',
+    title: 'Mountain routes | TerraVision',
     loadComponent: () => import('./pages/road-ahead/road-ahead').then((m) => m.RoadAhead),
   },
   {
@@ -34,22 +34,22 @@ export const routes: Routes = [
   },
   {
     path: 'calibration',
-    title: 'Calibration | TerraVision',
+    title: 'Accuracy check | TerraVision',
     loadComponent: () => import('./pages/calibration/calibration').then((m) => m.Calibration),
   },
   {
     path: 'integrations',
-    title: 'Telematics sources | TerraVision',
+    title: 'Truck data sources | TerraVision',
     loadComponent: () => import('./pages/integrations/integrations').then((m) => m.Integrations),
   },
   {
     path: 'map',
-    title: 'Event map | TerraVision',
+    title: 'Map | TerraVision',
     loadComponent: () => import('./pages/events-map/events-map').then((m) => m.EventsMap),
   },
   {
     path: 'scenarios',
-    title: 'Scenarios | TerraVision',
+    title: 'Crash simulator | TerraVision',
     loadComponent: () => import('./pages/scenarios/scenarios').then((m) => m.Scenarios),
   },
   {

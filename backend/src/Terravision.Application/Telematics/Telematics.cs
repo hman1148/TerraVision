@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using Terravision.Domain;
+using Terravision.Application.Weather;
 
 namespace Terravision.Application.Telematics;
 
@@ -20,7 +21,12 @@ public sealed record VendorSafetyEvent(
     double? MaxAccelerationG,
     string? DetailUrl);
 
-public sealed record TelematicsBatch(IReadOnlyList<TelemetryPoint> Points, IReadOnlyList<VendorSafetyEvent> SafetyEvents);
+public sealed record TelematicsWeatherObservation(string VehicleId, WeatherObservation Observation);
+
+public sealed record TelematicsBatch(IReadOnlyList<TelemetryPoint> Points, IReadOnlyList<VendorSafetyEvent> SafetyEvents)
+{
+    public IReadOnlyList<TelematicsWeatherObservation> Weather { get; init; } = [];
+}
 
 /// <summary>
 /// One connection to a telematics provider. Terravision sits on top of whatever hardware a fleet

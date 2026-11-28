@@ -5,6 +5,7 @@ using System.Text.Json.Nodes;
 using Terravision.Application;
 using Terravision.Application.RoadAhead;
 using Terravision.Application.State;
+using Terravision.Application.Weather;
 using Terravision.Domain;
 
 namespace Terravision.Api;
@@ -128,6 +129,7 @@ public sealed class VehicleScenarioService(
     RiskService risk,
     IDispatchNotificationHandler notifications,
     VehicleProfileBook profiles,
+    VehicleWeatherService weather,
     ILogger<VehicleScenarioService> log)
 {
     private readonly ConcurrentDictionary<string, CorridorConditions> _conditions = new();
@@ -199,9 +201,14 @@ public sealed class VehicleScenarioService(
             if (p.TruckValueUsd is not null) truck["truckValueUsd"] = p.TruckValueUsd;
             req["truck"] = truck;
         }
+        var weatherResult = await weather.ResolveAsync(last, ct);
+        foreach (var warning in weatherResult.Warnings)
+            log.LogWarning("Scenario weather for {VehicleId}: {Warning}", vehicleId, warning);
+        var weatherConditions = JsonSerializer.SerializeToNode(weatherResult.Conditions, WeatherScenarioJson.Options) as JsonObject;
+        if (weatherConditions is { Count: > 0 }) req["conditions"] = weatherConditions;
         if (_conditions.TryGetValue(match.CorridorId, out var c))
         {
-            var cond = new JsonObject();
+            var cond = req["conditions"] as JsonObject ?? new JsonObject();
             if (c.Surface is not null) cond["surface"] = c.Surface;
             if (c.VisibilityM is not null) cond["visibilityM"] = c.VisibilityM;
             if (c.Night is not null) cond["night"] = c.Night;
@@ -220,6 +227,7 @@ public sealed class VehicleScenarioService(
             ["distanceFromCentrelineM"] = Math.Round(match.DistanceM, 1),
         };
         obj["sentRequest"] = req.DeepClone();
+        obj["weather"] = JsonSerializer.SerializeToNode(weatherResult, WeatherScenarioJson.Options);
         RewriteRender(obj);
         return (status, obj);
     }

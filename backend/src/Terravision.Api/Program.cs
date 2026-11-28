@@ -111,24 +111,7 @@ builder.Services.AddSingleton<PredictionTracker>();
 builder.Services.AddSingleton<RoadAheadService>();
 if (scenariosEnabled) builder.Services.AddHostedService<RoadAheadWorker>();
 
-// Telematics: vendor-neutral sources polled into the same pipeline as POST /telemetry.
-var telematics = config.GetSection("Terravision:Telematics").Get<TelematicsOptions>() ?? new TelematicsOptions();
-builder.Services.AddSingleton(new VehicleIdMap(telematics.VehicleMap));
-builder.Services.AddSingleton<TelematicsStatusBoard>();
-var anySource = false;
-if (telematics.Samsara is { ApiToken.Length: > 0 } samsara)
-{
-    anySource = true;
-    builder.Services.AddSingleton<ITelematicsSource>(sp => new SamsaraSource(new HttpClient { Timeout = TimeSpan.FromSeconds(20) },
-        samsara, sp.GetRequiredService<VehicleIdMap>(), sp.GetRequiredService<TimeProvider>()));
-}
-if (telematics.Motive is { ApiKey.Length: > 0 } motive)
-{
-    anySource = true;
-    builder.Services.AddSingleton<ITelematicsSource>(sp => new MotiveSource(new HttpClient { Timeout = TimeSpan.FromSeconds(20) },
-        motive, sp.GetRequiredService<VehicleIdMap>()));
-}
-if (anySource) builder.Services.AddHostedService<TelematicsPollingService>();
+builder.Services.AddTerravisionIntegrations(config);
 
 var app = builder.Build();
 if (uiOrigins.Length > 0) app.UseCors();
@@ -143,6 +126,7 @@ var webJson = new JsonSerializerOptions(JsonSerializerDefaults.Web);
 
 app.MapGet("/health", (IVisionAnalyzer vision) => Results.Ok(new { status = "ok", vision = vision.IsEnabled, scenarios = scenariosEnabled }));
 app.MapHub<FleetHub>("/hubs/fleet");
+app.MapControllers();
 
 // ---------------------------------------------------------------- ingestion
 

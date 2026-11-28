@@ -23,7 +23,7 @@ acceleration, heading, posted limits) fused with **computer vision** on road-fac
 | Component | Stack | Role |
 |---|---|---|
 | `vision-service/` | C++17, CUDA, TensorRT, OpenCV, gRPC | YOLO object detection, ego-lane logic, per-vehicle tracking, monocular distance + TTC |
-| `backend/` | .NET 8, ASP.NET Core minimal APIs | Telematics ingestion, safety-event detection, rolling features, explainable risk model, alerts, REST API |
+| `backend/` | .NET 8, ASP.NET Core minimal APIs + MVC integration controllers | Telematics ingestion, weather fusion, safety-event detection, rolling features, explainable risk model, alerts, REST API |
 | `web/dispatch-ui/` | Angular 22 (zoneless), NgRx SignalStore, PrimeNG 22, Leaflet, SignalR | Dispatcher UI: fleet board, truck detail, event map, dashcam viewer, alerts, notification inbox |
 | `scenario-engine/` | C++17, Vulkan (headless), GLSL, cpp-httplib, GDAL | Predicts the most likely crash ahead and how it unfolds; road-ahead risk on mountain routes; costs it; renders it in 3D |
 | `training/` | Python, scikit-learn | Synthetic labelled scenarios and a training/evaluation script |
@@ -112,12 +112,88 @@ dotnet run --project src/Terravision.Api -p:EnableVisionGrpc=false
 Configuration lives under `Terravision:*` in `appsettings.json` (env vars: `Terravision__Vision__Endpoint`, …).
 If no vision endpoint is set, scoring still works from telematics and the frames endpoint returns 503.
 
+### Weather and telematics plugins
+
+Weather enrichment is a module in the existing API, not a separate microservice: it uses the same
+live vehicle state and identifier mapping. New integration endpoints use ASP.NET Core MVC
+controllers with typed C# models. Existing endpoints remain unchanged.
+
+Location-based weather is **opt-in**: set `Terravision__Weather__Enabled=true`, or run Compose with
+`WEATHER_ENABLED=true`. This sends truck coordinates to Open-Meteo. The default public endpoint
+is for development/non-commercial use; production commercial use needs an appropriate provider
+subscription and adapter configuration. Weather is modeled atmospheric data, not a measurement
+of pavement friction. Open-Meteo attribution must be retained when displaying its data.
+
+- `GET /api/v1/vehicles/{vehicleId}/weather` resolves weather at the latest truck position and returns
+  `conditions`, original `observations`, per-field `fieldSources`, and explicit `warnings`.
+- `POST /api/v1/vehicles/{vehicleId}/weather/observations` accepts a normalized onboard/gateway
+  observation for a known truck (first ingest its position through the existing telemetry pipeline):
+
+  ```json
+  {
+    "source": "fleet-gateway",
+    "observedAt": "2026-11-28T18:00:00Z",
+    "latitude": 39.68,
+    "longitude": -105.93,
+    "surface": "Ice",
+    "visibilityM": 500,
+    "night": false,
+    "temperatureC": -2,
+    "precipitationMmPerHour": 1.2,
+    "windMps": 8
+  }
+  ```
+
+  Use the actual observation timestamp: the example must be updated when testing. Source, time,
+  latitude, and longitude are required; measurements are optional but at least one is required.
+  Surface values are Dry/Wet/Snow/Ice (case-insensitive). Invalid, stale, or future observations
+  return 400; unknown trucks return 404. Older observations never overwrite newer observations
+  from the same source. As with existing ingestion endpoints, deploy behind an authenticated
+  gateway and restrict who can submit readings.
+
+**Fusion and rendering.** Fresh, nearby onboard readings win field by field (newest source first);
+the location weather provider fills missing fields. Dispatcher corridor conditions override
+weather, and explicit scenario what-if overrides win last. Vehicle scenario responses include a
+`weather` object for provenance; `sentRequest.conditions` shows the final values actually sent.
+The C# `ScenarioWeatherConditions` contract maps directly to C++ `tv::scenario::Conditions`:
+`surface` is serialized lowercase, `visibilityM` is meters, and `night` is boolean. The existing
+C++ physics and renderer already use these for friction, snow/ice/wet appearance, fog, and lighting.
+Temperature, precipitation rate, and wind are retained in observations but are **not new wind or
+temperature physics models**. Weather codes infer a surface proxy; they do not prove ice is present.
+
+`Terravision:Weather` controls the five-minute cache, maximum observation age (30 minutes),
+maximum truck-position age (five minutes), and location match radius (5 km). Movement beyond the
+radius invalidates cached weather. Stale truck positions never trigger a current-weather request.
+Provider failures and missing fields are exposed as warnings and logged; missing fields retain
+the existing scene defaults, not fabricated clear-weather observations. The integration currently
+enriches **vehicle scenario predictions/renders**, not route-wide forecasts or the driver-risk
+model. Manual corridor and road-ahead conditions continue to work as before.
+
+**Adding plugins.** Implement `ITelematicsSource` and register each configured connection with
+`AddTelematicsSource(...)` before the API is built. The shared poller discovers all DI registrations,
+requires unique source names, and retains the existing vendor rate-limit/backoff handling. Return
+normalized `TelematicsWeatherObservation` entries in `TelematicsBatch.Weather` using mapped
+TerraVision vehicle IDs, SI units, and actual sensor timestamps. Invalid weather is logged and
+rejected without dropping otherwise valid telemetry. Samsara/Motive adapters remain unchanged:
+no unsupported vendor weather fields are assumed. The observation endpoint is the push alternative.
+Implement `IWeatherProvider` and replace its DI registration to use another location-weather API.
+
+Observation and cache storage are in-memory, like the existing live vehicle state. Extracting a
+weather microservice later requires shared/persisted state or a typed request carrying vehicle
+position and onboard observations; do not create a second independent vehicle-state pipeline.
+The current geolocation/terrain implementation is intentionally untouched.
+
 ### Everything together
 
 ```bash
 docker compose up --build                                            # GPU host, models/yolo.engine
 python3 tools/simulate_fleet.py --api http://localhost:5080 --trucks 6 --minutes 90
 ```
+
+The API runs as a non-root user with a writable `/app/data` directory. Compose stores its evidence
+and calibration ledgers in the `api-data` volume so they survive container recreation.
+If the UI reports `ECONNREFUSED` on port 5080, check `docker compose ps -a` and
+`docker compose logs api` for a backend startup failure.
 
 For a CPU-only host, set `VISION_DOCKERFILE=Dockerfile.cpu MODEL_FILE=yolo.onnx` and remove the
 `deploy:` GPU reservation from `docker-compose.yml`.

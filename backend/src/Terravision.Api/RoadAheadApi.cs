@@ -1,10 +1,12 @@
 using System.Text.Json.Nodes;
+using System.ComponentModel.DataAnnotations;
 using Microsoft.AspNetCore.SignalR;
 using Terravision.Application;
 using Terravision.Application.Calibration;
 using Terravision.Application.Evidence;
 using Terravision.Application.RoadAhead;
 using Terravision.Application.Telematics;
+using Terravision.Application.Weather;
 using Terravision.Domain;
 
 namespace Terravision.Api;
@@ -41,11 +43,18 @@ public sealed class TelematicsPollingService(
     TelematicsStatusBoard board,
     RiskService risk,
     RoadAheadService roadAhead,
+    TelematicsWeatherBook weather,
     IHubContext<FleetHub> hub,
     ILogger<TelematicsPollingService> log) : BackgroundService
 {
-    protected override Task ExecuteAsync(CancellationToken ct) =>
-        Task.WhenAll(sources.Select(s => RunAsync(s, ct)));
+    protected override Task ExecuteAsync(CancellationToken ct)
+    {
+        var configured = sources.ToList();
+        if (configured.Any(s => string.IsNullOrWhiteSpace(s.Name) || s.MinInterval <= TimeSpan.Zero) ||
+            configured.GroupBy(s => s.Name, StringComparer.Ordinal).Any(g => g.Count() > 1))
+            throw new InvalidOperationException("Telematics plugins must have unique nonempty names and positive polling intervals.");
+        return Task.WhenAll(configured.Select(s => RunAsync(s, ct)));
+    }
 
     private async Task RunAsync(ITelematicsSource source, CancellationToken ct)
     {
@@ -58,6 +67,15 @@ public sealed class TelematicsPollingService(
             try
             {
                 var batch = await source.PollAsync(ct);
+                foreach (var observation in batch.Weather)
+                {
+                    try { weather.Ingest(observation.VehicleId, observation.Observation); }
+                    catch (ValidationException ex)
+                    {
+                        log.LogWarning("Rejected weather from {Source} for {VehicleId}: {Error}",
+                            source.Name, observation.VehicleId, ex.Message);
+                    }
+                }
                 board.Success(source.Name, batch);
                 if (batch.Points.Count > 0)
                 {
